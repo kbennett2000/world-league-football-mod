@@ -1,5 +1,5 @@
 // Checks the built downloads (run after `npm run build`), without running the Windows program:
-//   - each zip holds its program and README.txt; the Linux program is stored as executable;
+//   - each zip holds its program, README.txt and LICENSE.txt; the Linux program is stored as executable;
 //   - the Windows program is a windowed (GUI) PE file, without Node's now-invalid signature, with the app injected (NODE_SEA_BLOB);
 //   - the Linux program is an ELF file with the app injected, and it runs (version, help);
 //   - SHA256SUMS.txt matches the zips.
@@ -37,6 +37,10 @@ try {
   check(elf.subarray(1, 4).toString() === 'ELF' && elf.includes(Buffer.from('fce680ab2cc467b6e072b8b5df1996b2:1')), 'Linux program: an ELF file with the app injected');
   check(execFileSync(lin, ['version'], { encoding: 'utf8' }).trim() === version, 'Linux program from the zip runs', `version ${version}`);
   const readmeW = fs.readFileSync(path.join(tmp, 'WLF Mod', 'README.txt'), 'utf8'), readmeL = fs.readFileSync(path.join(tmp, 'wlf-mod', 'README.txt'), 'utf8');
+  const licW = fs.readFileSync(path.join(tmp, 'WLF Mod', 'LICENSE.txt'), 'utf8'), licL = fs.readFileSync(path.join(tmp, 'wlf-mod', 'LICENSE.txt'), 'utf8');
+  check(/public domain/.test(licL) && licL === fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8') && licW === licL.replace(/\n/g, '\r\n')
+    && /Unlicense/.test(readmeW) && /belong to their owners/.test(readmeW) && /Unlicense/.test(readmeL) && /belong to their owners/.test(readmeL),
+    'zips carry LICENSE.txt (the Unlicense) and the READMEs say the game belongs to its owners');
   check(/%command%/.test(readmeW) && /\r\n/.test(readmeW) && /%command%/.test(readmeL) && !/\r\n/.test(readmeL), 'READMEs explain the launch option (Windows line endings for Windows)');
   const sums = fs.readFileSync(path.join(DIST, 'SHA256SUMS.txt'), 'utf8');
   check(sums.includes(`${sha(winZip)}  ${path.basename(winZip)}`) && sums.includes(`${sha(linZip)}  ${path.basename(linZip)}`), 'SHA256SUMS.txt matches the zips');

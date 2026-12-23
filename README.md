@@ -172,3 +172,8 @@ wlf-mod.config.json     settings for tools/patch.mjs
 ```
 
 Never in the repository: game files, backups, anything extracted from the game, logs, `local.json`.
+
+## License
+
+Public domain, under the [Unlicense](LICENSE): anyone may use, copy, change or share this mod for any purpose.
+It covers only this mod's own code and files; World League Football and its game files belong to their owners.
