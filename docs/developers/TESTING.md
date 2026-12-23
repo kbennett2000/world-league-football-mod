@@ -261,12 +261,14 @@ look, the inbox after a real match, Continue straight afterwards, and the log li
 
 ## What's installed now
 
-- **Mod installed, with pre-match bless, the match-day triggers** (advance, load, setup; independent, logged steps) **and bless
-  aggression 99**, in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC), checked
-  2026-12-23:
-  - `resources/app.asar` SHA-256 `46a0aebf9419d73287a2de3c6694de6a6a64201dc080c68cfd789cb14a767d07` (header hash `88fe94795e64…`);
-  - `World League Football.exe` SHA-256 `e2dd8dc0153a48906dcfea0577b5fcfc5b3aa68dcc6ee83e9fb506fc02757b3c` (only the embedded hash
+- **Mod 1.1.0 installed** (pre-match bless, the match-day triggers, bless aggression 99, **full-size logos and inbox marked read
+  after each match**), in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC). Reverted
+  and applied again 2026-12-23 22:56 UTC with the game closed; `verify` OK:
+  - `resources/app.asar` SHA-256 `102f2a8a1680f65c33be97169f768293189b0b80a6fc02fa7569d73e2a0eb570` (header hash `fc75882b635b…`);
+  - `World League Football.exe` SHA-256 `9a98d277e7b8517d729b8953e7d54cb02c05f3cde9933afc8a64af5acb729764` (only the embedded hash
     changed).
+  - The original files in all three backups hashed the same before and after (only this build's `manifest.json` gained the new
+    `patched` record, as every apply writes).
   - `node tools/patch.mjs status` says `MODDED (applied by this tool)`.
 - **Originals** of this build in `backup/1.4.0-6-bf29bae5a4c9/`: app.asar `6626ef9a…1dd3c`, exe `54763047…fb5731` (see its
   `manifest.json`). Keep this folder.
@@ -280,7 +282,7 @@ look, the inbox after a real match, Continue straight afterwards, and the log li
   - reputation included (bless 100, curse 0);
   - ca-ching to €2,000,000,000;
   - hotkey Ctrl+Shift+M;
-  - **pre-match bless on**.
+  - **pre-match bless on**, **full-size logos on**, **inbox after a match on**.
 
 **To undo:** close the game, then run `node tools/patch.mjs revert` in this folder. Or in Steam: Properties → Installed Files →
 **Verify integrity of game files**.
