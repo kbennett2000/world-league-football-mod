@@ -212,11 +212,12 @@ async function main() {
       'import.meta.url': JSON.stringify('file:///C:/wlf-mod-program/src/app/main.mjs'),
     },
   });
-  log(`bundle: ${path.relative(ROOT, bundle)} (${fs.statSync(bundle).size} bytes)`);
-  // 2. The single-executable blob (portable: no snapshot, no code cache).
+  log(`bundle: ${path.relative(ROOT, bundle)} (${fs.statSync(bundle).size} bytes, sha256 ${sha256(fs.readFileSync(bundle))})`);
+  // 2. The single-executable blob (portable: no snapshot, no code cache). The blob records the script's path as given, so it is
+  // made from inside build/ with a relative path: the same program comes out on any machine and OS.
   const blob = path.join(BUILD, 'sea-prep.blob');
-  fs.writeFileSync(path.join(BUILD, 'sea-config.json'), JSON.stringify({ main: bundle, output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }));
-  execFileSync(process.execPath, ['--experimental-sea-config', path.join(BUILD, 'sea-config.json')], { stdio: 'inherit' });
+  fs.writeFileSync(path.join(BUILD, 'sea-config.json'), JSON.stringify({ main: path.basename(bundle), output: path.basename(blob), disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }));
+  execFileSync(process.execPath, ['--experimental-sea-config', 'sea-config.json'], { stdio: 'inherit', cwd: BUILD });
   const blobBuf = fs.readFileSync(blob);
   // 3. Each OS.
   const only = process.argv.slice(2).filter(a => TARGETS[a]);
