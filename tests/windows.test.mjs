@@ -113,7 +113,7 @@ test('Windows: the folder picker (shown when the game is not found) is visible; 
 test('Windows (for the record): without the first "show window" call and the re-show, is the menu hidden?', { skip }, () => {
   const title = 'WLF test menu raw';
   const raw = psScripts.menu(title, 'x', ['A', 'B']).replace('[void][WlfMod.Win]::ShowWindow($owner.Handle, 0)\n', '').replace(/\$f\.Add_Shown\(\{[^\n]*\n/, '');
-  assert.ok(!raw.includes('ShowWindow'));
+  assert.ok(!raw.includes('ShowWindow($owner.Handle') && !raw.includes('Add_Shown'), 'both steps removed');
   const p = probed(raw, '[void]$f.ShowDialog()', { title }, '$f.Close()');
   runPs(p.script, { timeout: 60000 });
   console.log(`# without them, the menu window: ${p.read()}`);
