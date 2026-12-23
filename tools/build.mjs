@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the downloadable program for each OS, from the same code:
-//   dist/wlf-mod-<version>-windows-x64.zip   (WLF Mod/wlf-mod.exe + README.txt)
-//   dist/wlf-mod-<version>-linux-x64.zip     (wlf-mod/wlf-mod + README.txt; Linux desktops and Steam Deck)
+//   dist/wlf-mod-<version>-windows-x64.zip   (WLF Mod/wlf-mod.exe + README.txt + LICENSE.txt)
+//   dist/wlf-mod-<version>-linux-x64.zip     (wlf-mod/wlf-mod + README.txt + LICENSE.txt; Linux desktops and Steam Deck)
 //
 //   npm run build            (needs internet the first time: the official Node.js binaries are downloaded once into build/cache)
 //
@@ -157,7 +157,16 @@ function readme(os) {
     'The mod never touches your saves or game storage, never starts the game by itself, and never changes Steam settings.',
     'Edited careers are marked by the game as edited and earn no achievements.',
     '',
+    'LICENSE: public domain, under the Unlicense (see LICENSE.txt): anyone may use, copy, change or share this mod for any purpose.',
+    "It covers only this mod's own code and files; World League Football and its game files belong to their owners.",
+    '',
   ].join(win ? '\r\n' : '\n');
+}
+
+// The repository's LICENSE (the Unlicense), with Windows line endings for Windows.
+function licenseText(os) {
+  const text = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n');
+  return os === 'windows-x64' ? text.replace(/\n/g, '\r\n') : text;
 }
 
 async function main() {
@@ -201,6 +210,7 @@ async function main() {
     fs.writeFileSync(zip, zipFiles([
       { name: `${t.folder}/${t.exe}`, data: exeBuf, mode: 0o755 },
       { name: `${t.folder}/README.txt`, data: Buffer.from(readme(t.zip)), mode: 0o644 },
+      { name: `${t.folder}/LICENSE.txt`, data: Buffer.from(licenseText(t.zip)), mode: 0o644 },
     ]));
     out[name] = { exe, zip, exeSha: sha256(exeBuf), zipSha: sha256(fs.readFileSync(zip)) };
     log(`${t.zip}: ${path.relative(ROOT, exe)} (${(exeBuf.length / 1048576).toFixed(1)} MB), ${path.relative(ROOT, zip)} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB)`);
