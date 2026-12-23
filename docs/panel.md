@@ -1,0 +1,66 @@
+# Using the in-game panel
+
+[Home](../README.md) · [← Previous: Installing on Linux and Steam Deck](install-linux.md) · [Next: Settings →](settings.md)
+
+The panel is where you bless, curse and get money. It only works while a career is open.
+
+## Opening and closing it
+
+- Press **Ctrl+Shift+M** in the game, or
+- click the small **WLF mod** button in the bottom-left corner of the screen.
+
+Press the same keys again, click **WLF mod** again, or click **Close** at the top of the panel to close it. The panel opens on
+the right side of the screen. While you type in it, your key presses go to the panel, not to the game.
+
+If the panel shows a yellow note at the top, changes aren't possible right now. The note says why:
+
+- **No career is open.** Load or start a career first.
+- **Not available while a match is on.** Finish the match first.
+- **Not available in a shared (multiplayer) career.** The game doesn't allow edits there.
+
+## Before anything changes, you confirm
+
+Every button first shows what it is about to do, with two buttons: **Yes, do it** and **Cancel**. Nothing changes until you
+click **Yes, do it**. Afterwards a **Result** box shows what happened, player by player.
+
+If your career has never been edited, the question also warns you that the game will mark the career as edited, and that
+edited careers earn no achievements. See [Your saves and safety](saves-and-safety.md).
+
+## Your club: Ca-ching
+
+At the top, under **Your club**, you see your club's name and money, and a **Ca-ching** button. It sets your club's money to
+€2,000,000,000, the most the game allows. If your club already has that much, nothing happens.
+
+## Find a player, then bless or curse them
+
+1. Under **Find a player**, type at least two letters of the player's name. Accents don't matter.
+2. A list shows up to 30 matching players from every club, and free agents, best rating first. Each line shows the rating,
+   age and club.
+3. Click a player. A **Player** box shows their name, club and rating.
+4. Next to **Bless** and **Curse** there's a box with the last name the player will get. It starts with your default (see
+   [Settings](settings.md)). Type something else first if you want a different name for this player only.
+5. Click **Bless** or **Curse**, then **Yes, do it**.
+
+- **Bless** sets rating, potential and every ability to the maximum (99), weak foot to 5 (the best) and form to its best. Reputation
+  goes to 100, and aggression to your bless setting.
+- **Curse** sets them all to the minimum: rating and abilities 1, weak foot 1, form at its worst. Reputation goes to 0,
+  and aggression to your curse setting.
+
+The player keeps their first name; only the last name changes. If the box says **abilities not editable (rating only)**, the
+game only lets the editor change this player's rating, potential, weak foot, form and reputation, not their abilities.
+
+## Find a club, then bless or curse the whole team
+
+1. Under **Find a club**, type at least two letters of the club's name.
+2. Click the club. A box shows the club's name, how many players it has, and its players.
+3. Click **Team bless** or **Team curse**, then **Yes, do it**. Every first-team player of that club is blessed or cursed,
+   with the last name in the box next to the button.
+
+You can also click any player in the club's list to bless or curse just that player.
+
+## Settings in the panel
+
+At the bottom, under **Settings**, you can change the default last names, bless and curse aggression, and turn **Bless my
+squad before each match** on or off. Everything is explained on the [Settings](settings.md) page.
+
+[Home](../README.md) · [← Previous: Installing on Linux and Steam Deck](install-linux.md) · [Next: Settings →](settings.md)

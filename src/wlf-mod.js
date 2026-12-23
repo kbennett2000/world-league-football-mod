@@ -14,7 +14,7 @@ export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'pas
 export const COMPONENTS = ['heading', 'jumping', 'firstTouch', 'goalkeeperAerial', 'positioning', 'workRate', 'agility', 'oneOnOnes',
   'commandOfArea'];
 
-/** The game's limits (FINDINGS.md 7.2, 7.3, 7.5). */
+/** The game's limits (docs/developers/FINDINGS.md 7.2, 7.3, 7.5). */
 export const LIMITS = {
   name: [2, 48], namePart: [1, 40],
   rating: [1, 99], ability: [1, 99], weakFoot: [1, 5], form: [1, 10], reputation: [0, 100],
@@ -572,7 +572,7 @@ function mountPanel(config) {
       h('span', {}, 'Bless my squad before each match'),
       h('span', { class: 'muted' }, '(stats only, no renaming)')));
     root.append(h('div', { class: 'row' }, h('button', { onclick: () => {
-      names = resetSettings(storage, config); curseName = names.curseLastName; blessName = names.blessLastName; ui.settingsMsg = 'Back to the defaults from wlf-mod.config.json.'; render();
+      names = resetSettings(storage, config); curseName = names.curseLastName; blessName = names.blessLastName; ui.settingsMsg = 'Back to the defaults from the settings file.'; render();
     } }, 'Reset to defaults'), h('span', { class: 'muted' }, ui.settingsMsg)));
     root.append(h('div', { class: 'muted' }, `Hotkey ${config.hotkey}. Changes go through the game's own editor and are saved with the career.`));
 

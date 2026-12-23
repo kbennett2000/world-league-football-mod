@@ -50,6 +50,7 @@ export function plain(e) {
   }
   if (/ENOSPC/.test(m)) return 'There isn\'t enough free disk space. The mod needs about three times the size of the game\'s app.asar file free. Nothing was changed.';
   if (/EACCES|EPERM|EBUSY/.test(m)) return 'The program wasn\'t allowed to change the game\'s files. Close the game and Steam\'s file checks, then try again.';
+  if (/time limit|took longer than|had to be stopped after/.test(m)) return 'The mod ran out of time while checking the game (a slow disk, or a very big update), so the game didn\'t wait for it. Nothing was changed. It tries again the next time you start the game.';
   if (/another copy of the mod program/.test(m)) return m;
   if (/game file not found/.test(m)) return 'The game\'s files weren\'t found in that folder. Check that World League Football is installed.';
   return `Something went wrong: ${m.split('\n')[0]}`;
@@ -119,8 +120,19 @@ export async function findGame(ctx, ui, { ask = true } = {}) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // The program copy that Steam's launch option points at
 
-/** Puts this program where the launch option expects it and returns the line to paste into Steam. */
+/**
+ * Puts this program where the launch option expects it and returns the line to paste into Steam. The line is also saved in
+ * steam-launch-option.txt beside the settings, so players can copy it from a text file instead of a message box.
+ */
 export function launchOption(ctx, kind) {
+  const line = programLine(ctx, kind);
+  try {
+    fs.mkdirSync(ctx.pl.data, { recursive: true });
+    fs.writeFileSync(ctx.pl.launchFile, `${line}${process.platform === 'win32' ? '\r\n' : '\n'}`);
+  } catch (e) { ctx.log(`could not save ${ctx.pl.launchFile}: ${e.message}`); }
+  return line;
+}
+function programLine(ctx, kind) {
   if (!ctx.standalone) return `"${ctx.self[0]}" "${ctx.self[1]}" %command%`;
   const dest = ctx.pl.programCopy(kind);
   let here = process.execPath;
@@ -138,8 +150,9 @@ export function launchOption(ctx, kind) {
   return `"${dest}" %command%`;
 }
 
-const launchHelp = line => 'To put the mod back by itself after game updates, set this as the game\'s launch option in Steam '
-  + '(right-click World League Football > Properties > General > Launch Options):\n\n' + line;
+const launchHelp = (ctx, line) => 'To put the mod back by itself after game updates, set this as the game\'s launch option in Steam '
+  + '(right-click World League Football > Properties > General > Launch Options):\n\n' + line
+  + (fs.existsSync(ctx.pl.launchFile) ? `\n\nThe same line is saved in this file, to copy from:\n${ctx.pl.launchFile}` : '');
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // The actions. Each returns { ok, title, text } for the caller to show.
@@ -163,7 +176,7 @@ export async function statusAction(ctx, ui) {
   }
   lines.push(`Settings file: ${ctx.pl.settings}`, `Log: ${ctx.pl.log}`);
   if (s.modded && s.consistent && ctx.standalone) {
-    lines.push('', fs.existsSync(ctx.pl.programCopy(g.kind)) ? launchHelp(`"${ctx.pl.programCopy(g.kind)}" %command%`)
+    lines.push('', fs.existsSync(ctx.pl.programCopy(g.kind)) ? launchHelp(ctx, `"${ctx.pl.programCopy(g.kind)}" %command%`)
       : 'To have the mod put back by itself after game updates, choose "Install the mod": it sets up the program for Steam\'s launch option and shows the line to paste.');
   }
   ctx.log(`status: ${g.dir}: consistent=${s.consistent} modded=${s.modded} header=${s.header.hash} backup=${b ? b.dir : 'none'}`);
@@ -184,7 +197,7 @@ export async function installAction(ctx, ui, { yes = false } = {}) {
       if (P.sameConfig(s.config, config)) {
         if (s.ours && !s.ours.primary) await P.adoptBackup(s.ours, ctx.roots()); // a backup from an earlier version: keep a copy with ours
         const line = launchOption(ctx, g.kind);
-        return { ok: true, text: `The mod is already installed, with your current settings.\n\n${launchHelp(line)}` };
+        return { ok: true, text: `The mod is already installed, with your current settings.\n\n${launchHelp(ctx, line)}` };
       }
       if (!s.ours) return { ok: false, text: 'The mod is installed, but with other settings, and there is no backup here to reinstall from. Your settings file wasn\'t applied.' };
       if (!yes && ui && !await ui.confirm(TITLE, 'Your settings file has changed. Put the new settings into the game? (The mod is removed and installed again; about a minute.)')) return { ok: false, text: 'Nothing was changed.' };
@@ -198,7 +211,7 @@ export async function installAction(ctx, ui, { yes = false } = {}) {
     try { r = await P.apply({ game: g.dir, backup: ctx.roots(), config: ctx.pl.settings, work: ctx.pl.work }); } finally { done(); }
     ctx.log(`install: applied to ${g.dir}, header ${r.headerHash}, backup ${r.backupDir}`);
     const line = launchOption(ctx, g.kind);
-    return { ok: true, text: `The mod is installed. Start the game from Steam as usual; open the mod panel in the game with ${config.hotkey}.\n\n${launchHelp(line)}` };
+    return { ok: true, text: `The mod is installed. Start the game from Steam as usual; open the mod panel in the game with ${config.hotkey}.\n\n${launchHelp(ctx, line)}` };
   });
 }
 

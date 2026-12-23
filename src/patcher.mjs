@@ -1,4 +1,4 @@
-// WLF mod patcher core: status | backup | apply | revert | verify | repair   (see README.md, FINDINGS.md section 8)
+// WLF mod patcher core: status | backup | apply | revert | verify | repair   (see docs/developers/README.md and FINDINGS.md section 8)
 // Used by the standalone program (src/app/) and the developer command line (tools/patch.mjs).
 //
 //   node tools/patch.mjs status  [--game DIR] [--backup DIR]

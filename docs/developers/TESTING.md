@@ -87,7 +87,14 @@ clean separation.
   the Steam launch-option wrapper (re-apply after an update, repair after a failed apply, time limit, game never blocked),
   Flatpak paths and the steam-runtime `run.sh` form, all on a synthetic game. Add `WLF_MOD_E2E_ORIGINALS=<backup folder>`
   and `WLF_MOD_E2E_UNPACKED=<app.asar.unpacked>` to run the same checks on copies of the real game files.
-- Windows: only the static checks above; the exe has not been run (no Windows machine or Wine here).
+- Windows: GitHub Actions (`.github/workflows/ci.yml`, windows-latest) builds `wlf-mod.exe` and runs the unit tests, including
+  `tests/windows.test.mjs` (the PowerShell menu, message boxes, "please wait" window, folder picker and notification, each checked
+  visible with no console window, and clicked), and `tests/e2e-program.mjs` (Steam found through a fake registry entry and a fake
+  "Program Files (x86)", library paths with spaces; install, status, remove, settings, the game-running refusal, legacy backups;
+  the launch option starting the game's own exe with every argument passed through exactly). A last job checks the Windows exe
+  built on Linux (the released one) is byte-identical to the one tested on Windows. See [README.md](README.md#continuous-integration).
+- Still not proven on Windows: a real Steam client starting the game through the launch option, and a person looking at the
+  dialogs on a real desktop (CI checks they are visible, nobody saw them).
 
 ## What's proven, and what isn't
 

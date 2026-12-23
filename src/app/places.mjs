@@ -1,8 +1,8 @@
 // Where the program keeps its own files: one folder per user, outside the game folder.
 //   Windows: %LOCALAPPDATA%\WLF Mod\        Linux: ~/.local/share/wlf-mod/ ($XDG_DATA_HOME/wlf-mod)
 // Inside it: backups/ (the game's original files, one folder per game build), settings.json, wlf-mod.log, state.json (a game
-// folder the player picked by hand), work/ (temporary, removed after each install) and the copy of this program that Steam's
-// launch option points at.
+// folder the player picked by hand), work/ (temporary, removed after each install), steam-launch-option.txt (the line to paste into
+// Steam) and the copy of this program that Steam's launch option points at.
 //
 // Flatpak Steam runs launch options inside its sandbox, which sees only its own data folder, so for a Flatpak Steam the program
 // copy goes to ~/.var/app/com.valvesoftware.Steam/data/wlf-mod/ (inside the sandbox that is $XDG_DATA_HOME/wlf-mod, so the
@@ -34,6 +34,7 @@ export function places({ platform = process.platform, env = process.env, home = 
     state: P.join(data, 'state.json'),
     work: P.join(data, 'work'),
     lock: P.join(data, 'busy.lock'),
+    launchFile: P.join(data, 'steam-launch-option.txt'),
     /** Other places a backup of ours may be (read, and copied into `backups` before use). */
     otherBackups: platform === 'win32' || env.WLF_MOD_HOME ? [] : [P.join(flatpakData, 'backups'), P.join(hostData, 'backups')].filter(d => d !== P.join(data, 'backups')),
     /** Where the copy of this program for Steam's launch option goes, for a Steam of this kind. */
