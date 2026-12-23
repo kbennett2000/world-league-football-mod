@@ -111,7 +111,7 @@ clean separation.
 
 Proven on this computer without the game running (2026-12-23):
 
-- **Unit tests 99, 93 pass, 0 fail** (6 Windows-only skipped). New: `tests/inbox.test.mjs` and `tests/logo.test.mjs`.
+- **Unit tests 100, 94 pass, 0 fail** (6 Windows-only skipped). New: `tests/inbox.test.mjs` and `tests/logo.test.mjs`.
   - **Inbox:** the patched `adoptLiveResult` on a stub store with the game's mark-read action: marks everything up to the match
     day with one save and one log line, changing only `read`; messages arriving later in the same processing; waiting while the
     round is still processed; decision letters left unread and named in the log (and marked once answered); future-dated letters
