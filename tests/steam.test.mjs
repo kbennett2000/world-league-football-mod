@@ -11,6 +11,8 @@ import { libraryVdf, appManifest, makeLinuxSteam } from './fixtures/fake-game.mj
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wlf-steam-'));
 const fakeGame = dir => { fs.mkdirSync(path.join(dir, 'resources'), { recursive: true }); fs.writeFileSync(path.join(dir, EXE_NAME), 'x'); fs.writeFileSync(path.join(dir, 'resources', 'app.asar'), 'x'); return dir; };
+// Linux layouts are real folders with Linux paths, so they run on Linux only (the Windows tests below run on every OS).
+const onLinux = { skip: process.platform === 'win32' && 'Linux layouts (real folders) run on Linux' };
 const linuxSys = home => ({ ...realSystem(), platform: 'linux', env: {}, home });
 
 test('VDF: nested blocks, escapes, comments, unquoted tokens, case-insensitive keys', () => {
@@ -20,7 +22,7 @@ test('VDF: nested blocks, escapes, comments, unquoted tokens, case-insensitive k
   assert.equal(v.libraryfolders['1'].path, '/mnt/a');
 });
 
-test('Linux native Steam: game in a second library whose path has spaces; ~/.steam/steam link is not counted twice', () => {
+test('Linux native Steam: game in a second library whose path has spaces; ~/.steam/steam link is not counted twice', onLinux, () => {
   const home = tmp();
   const lib2 = path.join(home, 'My Games', 'Steam Library 2');
   const dir = fakeGame(makeLinuxSteam(home, { extraLibs: [lib2], gameIn: 1 }));
@@ -31,13 +33,13 @@ test('Linux native Steam: game in a second library whose path has spaces; ~/.ste
   assert.ok(found[0].dir.includes('Steam Library 2'));
 });
 
-test('Linux: game in the Steam folder itself, and a custom install folder name from the app manifest', () => {
+test('Linux: game in the Steam folder itself, and a custom install folder name from the app manifest', onLinux, () => {
   const home = tmp();
   const dir = fakeGame(makeLinuxSteam(home, { gameIn: 0, installdir: 'WLF Custom Dir' }));
   assert.deepEqual(findGames(linuxSys(home)).map(g => g.dir), [dir]);
 });
 
-test('Linux: Flatpak Steam only', () => {
+test('Linux: Flatpak Steam only', onLinux, () => {
   const home = tmp();
   const lib2 = path.join(home, 'Flatpak Library');
   const dir = fakeGame(makeLinuxSteam(home, { kind: 'flatpak', extraLibs: [lib2], gameIn: 1 }));
@@ -47,7 +49,7 @@ test('Linux: Flatpak Steam only', () => {
   assert.equal(found[0].kind, 'flatpak');
 });
 
-test('Linux: native and Flatpak Steam both installed, the game in the Flatpak one', () => {
+test('Linux: native and Flatpak Steam both installed, the game in the Flatpak one', onLinux, () => {
   const home = tmp();
   makeLinuxSteam(home, { kind: 'native', gameIn: 0, installdir: 'Not Here' });
   fs.rmSync(path.join(home, '.local', 'share', 'Steam', 'steamapps', `appmanifest_${APP_ID}.acf`));
@@ -55,7 +57,7 @@ test('Linux: native and Flatpak Steam both installed, the game in the Flatpak on
   assert.deepEqual(findGames(linuxSys(home)).map(g => [g.dir, g.kind]), [[dir, 'flatpak']]);
 });
 
-test('Linux: several libraries; a leftover copy without an app manifest comes after the real install', () => {
+test('Linux: several libraries; a leftover copy without an app manifest comes after the real install', onLinux, () => {
   const home = tmp();
   const libA = path.join(home, 'lib A'), libB = path.join(home, 'lib B');
   const real = fakeGame(makeLinuxSteam(home, { extraLibs: [libA, libB], gameIn: 2 }));
@@ -63,7 +65,7 @@ test('Linux: several libraries; a leftover copy without an app manifest comes af
   assert.deepEqual(findGames(linuxSys(home)).map(g => g.dir), [real, stale]);
 });
 
-test('Linux: a library listed but missing, a broken libraryfolders.vdf, and no game anywhere: nothing found, no error', () => {
+test('Linux: a library listed but missing, a broken libraryfolders.vdf, and no game anywhere: nothing found, no error', onLinux, () => {
   const home = tmp();
   makeLinuxSteam(home, { extraLibs: [path.join(home, 'gone')], gameIn: 0 });
   fs.rmSync(path.join(home, 'gone'), { recursive: true });

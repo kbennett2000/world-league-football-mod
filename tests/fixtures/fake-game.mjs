@@ -3,7 +3,7 @@
 //                                 and check the patcher looks for (as valid JavaScript), a WorldEditor script, and one unpacked file;
 //   resources/app.asar.unpacked/  the unpacked file (electron/stadiumConvert/), as in the real game;
 //   World League Football.exe     not a real program: Electron's fuse wire and the asar integrity record (the header hash), padded.
-// And fake Steam installs (Linux native, Flatpak, Windows) whose library lists point at it.
+// And fake Steam installs (Linux native, Flatpak, or a Steam folder anywhere, as on Windows) whose library lists point at it.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -34,16 +34,17 @@ export{Store};
   return src;
 }
 
-function exeBytes(headerHash) {
+function exeBytes(headerHash, prefix = null) {
   const sentinel = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
   const fuses = Buffer.concat([Buffer.from(sentinel, 'latin1'), Buffer.from([1, 9]), Buffer.from('010011001', 'latin1')]);
   const integrity = Buffer.from(`[{"file":"resources\\\\app.asar","alg":"SHA256","value":"${headerHash}"}]`, 'latin1');
   const pad = n => Buffer.from(crypto.createHash('sha256').update(String(n)).digest('hex').repeat(64), 'latin1').subarray(0, 4096).map(b => (b === 0x30 ? 0x2e : b));
-  return Buffer.concat([Buffer.from('MZ fake World League Football executable for tests\n', 'latin1'), pad(1), fuses, pad(2), integrity, pad(3)]);
+  // With a prefix (a real program), the fake's bytes follow it as data the program ignores, so the "game" can be started.
+  return Buffer.concat([prefix || Buffer.from('MZ fake World League Football executable for tests\n', 'latin1'), pad(1), fuses, pad(2), integrity, pad(3)]);
 }
 
 /** Builds a synthetic game in `dir`. Returns P.paths(dir). */
-export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = null, build = 'a' } = {}) {
+export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = null, build = 'a', exePrefix = null } = {}) {
   const src = `${dir}.src`;
   fs.rmSync(src, { recursive: true, force: true });
   const w = (rel, text) => { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
@@ -59,7 +60,7 @@ export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = nul
   fs.rmSync(d.unpacked, { recursive: true, force: true });
   await asar.createPackageWithOptions(src, d.asar, { unpackDir: 'electron/stadiumConvert' });
   fs.rmSync(src, { recursive: true, force: true });
-  fs.writeFileSync(d.exe, exeBytes(P.readHeader(d.asar).hash));
+  fs.writeFileSync(d.exe, exeBytes(P.readHeader(d.asar).hash, exePrefix), { mode: exePrefix ? 0o755 : 0o644 });
   return d;
 }
 
@@ -88,10 +89,19 @@ export function appManifest(installdir = 'World League Football') {
  */
 export function makeLinuxSteam(home, { kind = 'native', extraLibs = [], gameIn = 1, installdir = 'World League Football' } = {}) {
   const steam = kind === 'flatpak' ? path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam') : path.join(home, '.local', 'share', 'Steam');
+  const dir = makeSteamAt(steam, { extraLibs, gameIn, installdir });
+  if (kind === 'native') { fs.mkdirSync(path.join(home, '.steam'), { recursive: true }); try { fs.symlinkSync(steam, path.join(home, '.steam', 'steam')); } catch { /* exists */ } }
+  return dir;
+}
+
+/**
+ * A Steam folder at `steam` (any OS: on Windows, the folder the registry or "Program Files (x86)" points at), with its library list.
+ * Returns the game folder (not yet filled).
+ */
+export function makeSteamAt(steam, { extraLibs = [], gameIn = 0, installdir = 'World League Football' } = {}) {
   const libs = [steam, ...extraLibs];
   for (const l of libs) fs.mkdirSync(path.join(l, 'steamapps', 'common'), { recursive: true });
   fs.writeFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), libraryVdf(libs, gameIn));
-  if (kind === 'native') { fs.mkdirSync(path.join(home, '.steam'), { recursive: true }); try { fs.symlinkSync(steam, path.join(home, '.steam', 'steam')); } catch { /* exists */ } }
   fs.writeFileSync(path.join(libs[gameIn], 'steamapps', `appmanifest_${P.APP_ID}.acf`), appManifest(installdir));
   return path.join(libs[gameIn], 'steamapps', 'common', installdir);
 }

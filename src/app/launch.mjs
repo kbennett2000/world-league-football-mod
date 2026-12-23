@@ -13,6 +13,7 @@
 // (and if anything ever leaves them half-swapped, the next start repairs it).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import * as P from '../patcher.mjs';
 import { gameFolderFromCommand, isGameFolder, realSystem } from './steam.mjs';
 import { context, findGame, plain, withLock, TITLE } from './actions.mjs';
@@ -22,15 +23,22 @@ import { notify, helperEnv } from './notify.mjs';
 const LIMIT = () => Number(process.env.WLF_MOD_LAUNCH_LIMIT) > 0 ? Number(process.env.WLF_MOD_LAUNCH_LIMIT) * 1000 : 300000;
 const GRACE = () => Number(process.env.WLF_MOD_LAUNCH_GRACE) > 0 ? Number(process.env.WLF_MOD_LAUNCH_GRACE) * 1000 : 120000;
 
-/** Runs this program as a helper and collects its last output line (a JSON result). */
+let helpers = 0;
+/**
+ * Runs this program as a helper and collects its result: a JSON line it writes to a result file (and to its output, as a fallback;
+ * the Windows program is a windowed program, so the file is the dependable way back).
+ */
 function runSelf(ctx, args, { limit, grace }) {
   return new Promise(resolve => {
     let out = '', timedOut = false, killed = false;
     let child;
+    const resultFile = path.join(ctx.pl.data, `result-${process.pid}-${++helpers}.json`);
     try {
+      fs.mkdirSync(ctx.pl.data, { recursive: true });
+      fs.rmSync(resultFile, { force: true });
       child = spawn(ctx.self[0], [...ctx.self.slice(1), ...args], {
         stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-        env: { ...helperEnv(), WLF_MOD_DEADLINE: String(Date.now() + limit) },
+        env: { ...helperEnv(), WLF_MOD_DEADLINE: String(Date.now() + limit), WLF_MOD_RESULT: resultFile },
       });
     } catch (e) { resolve({ ok: false, message: `could not start the check (${e.message})` }); return; }
     child.stdout.on('data', b => { out += b; });
@@ -40,7 +48,10 @@ function runSelf(ctx, args, { limit, grace }) {
     child.on('error', e => { out += `\n${JSON.stringify({ ok: false, message: `could not start the check (${e.message})` })}`; });
     child.on('close', code => {
       clearTimeout(t1); clearTimeout(t2);
-      const last = out.trim().split(/\r?\n/).reverse().find(l => l.startsWith('{"ok"'));
+      let last = null;
+      try { last = fs.readFileSync(resultFile, 'utf8').trim(); } catch { /* none: use the output */ }
+      try { fs.rmSync(resultFile, { force: true }); } catch { /* best effort */ }
+      if (!last || !last.startsWith('{"ok"')) last = out.trim().split(/\r?\n/).reverse().find(l => l.startsWith('{"ok"'));
       let r = null;
       try { r = last ? JSON.parse(last) : null; } catch { /* below */ }
       if (killed) r = { ok: false, message: `the check had to be stopped after ${Math.round((limit + grace) / 1000)} s` };
@@ -103,10 +114,16 @@ async function gameFor(ctx, cmd) {
   return g ? g.dir : null;
 }
 
-/** Prints the result line the supervisor reads, then exits. */
+/** Hands the result to the supervisor (result file and output), then exits once the output is written. */
+let exiting = false;
 function result(ok, message, player) {
-  process.stdout.write(`\n${JSON.stringify({ ok, message, ...(player ? { player } : {}) })}\n`);
-  process.exit(ok ? 0 : 2);
+  if (exiting) return;
+  exiting = true;
+  const line = JSON.stringify({ ok, message, ...(player ? { player } : {}) });
+  if (process.env.WLF_MOD_RESULT) { try { fs.writeFileSync(process.env.WLF_MOD_RESULT, `${line}\n`); } catch { /* the output still has it */ } }
+  const code = ok ? 0 : 2;
+  setTimeout(() => process.exit(code), 2000).unref();
+  try { process.stdout.write(`\n${line}\n`, () => process.exit(code)); } catch { process.exit(code); }
 }
 
 /** The worker: makes sure the mod is in the game being started. */
@@ -114,7 +131,7 @@ export async function worker(cmd) {
   const ctx = context();
   const deadline = Number(process.env.WLF_MOD_DEADLINE) || Date.now() + LIMIT();
   const late = () => Date.now() > deadline - 2000;
-  P.progress.beforeInstall = () => { if (late()) throw new P.Refusal('time limit reached before the install step; the game files were not changed'); };
+  P.progress.beforeInstall = () => { if (exiting || late()) throw new P.Refusal('time limit reached before the install step; the game files were not changed'); };
   const stop = () => {
     if (P.progress.installing) { ctx.log('time limit reached during the install step; finishing it first'); return; }
     try { fs.rmSync(ctx.pl.work, { recursive: true, force: true }); } catch { /* best effort */ }

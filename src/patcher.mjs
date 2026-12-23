@@ -435,6 +435,21 @@ function copyFileSynced(from, to) {
   const fd = fs.openSync(to, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 function keepMode(from, to) { try { fs.chmodSync(to, fs.statSync(from).mode & 0o777); } catch { /* best effort */ } }
+/**
+ * Windows: a file that was just written or closed is often held open for a moment by antivirus scanning (Windows Defender) or the
+ * search indexer, and renaming onto it or deleting it then fails with EPERM/EBUSY/EACCES. Such errors are retried for up to about
+ * 10 seconds, so the archive and the exe are never left half-swapped by a scan. Elsewhere the call is made once.
+ */
+export function retryBusy(fn, { platform = process.platform, waits = [50, 100, 200, 400, 800, 1500, 2500, 4000] } = {}) {
+  for (let i = 0; ; i++) {
+    try { return fn(); } catch (e) {
+      if (platform !== 'win32' || i >= waits.length || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[i]);
+    }
+  }
+}
+const renameRetrying = (from, to) => retryBusy(() => fs.renameSync(from, to));
+const removeRetrying = file => retryBusy(() => { if (fs.existsSync(file)) fs.rmSync(file); });
 
 /** Replaces the two game files from staged copies (temporary names in the same folders, then renames). */
 async function installPair(p, stagedAsar, exeBuf, { asarSha, exeSha }) {
@@ -446,10 +461,10 @@ async function installPair(p, stagedAsar, exeBuf, { asarSha, exeSha }) {
     keepMode(p.asar, tmpAsar); keepMode(p.exe, tmpExe);
     if (await sha256File(tmpAsar) !== asarSha || await sha256File(tmpExe) !== exeSha) refuse('staged copies in the game folder do not match (hash mismatch)');
     assertGameNotRunning();
-    fs.renameSync(tmpAsar, p.asar);
-    fs.renameSync(tmpExe, p.exe);
+    renameRetrying(tmpAsar, p.asar);
+    renameRetrying(tmpExe, p.exe);
   } finally {
-    for (const t of [tmpAsar, tmpExe]) if (fs.existsSync(t)) fs.rmSync(t);
+    for (const t of [tmpAsar, tmpExe]) removeRetrying(t);
   }
 }
 
@@ -515,13 +530,13 @@ export async function apply({ game, backup, config: configFile, work }) {
   try {
     return await applyFromBackup({ game, p, config, header, exeOrig, integ, b, work });
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
 async function applyFromBackup({ game, p, config, header, exeOrig, integ, b, work }) {
   // 3. Extract, check every anchor, patch.
-  fs.rmSync(work, { recursive: true, force: true });
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
   const src = path.join(work, 'src'), out = path.join(work, 'out');
   fs.mkdirSync(out, { recursive: true });
   log('extracting archive...');
@@ -622,7 +637,7 @@ async function restoreFromBackup(p, dir, manifest) {
   const bAsar = path.join(dir, 'app.asar'), bExe = path.join(dir, EXE_NAME);
   if (await sha256File(bAsar) !== manifest.original.asar.sha256 || await sha256File(bExe) !== manifest.original.exe.sha256) refuse(`backup ${dir} is damaged (hash mismatch); not restoring. Use Steam "Verify integrity of game files".`);
   const tmpAsar = `${p.asar}.wlfmod-tmp`, tmpExe = `${p.exe}.wlfmod-tmp`;
-  for (const t of [tmpAsar, tmpExe]) if (fs.existsSync(t)) fs.rmSync(t);
+  for (const t of [tmpAsar, tmpExe]) removeRetrying(t);
   const was = progress.installing;
   try {
     copyFileSynced(bAsar, tmpAsar); copyFileSynced(bExe, tmpExe);
@@ -630,11 +645,11 @@ async function restoreFromBackup(p, dir, manifest) {
     if (await sha256File(tmpAsar) !== manifest.original.asar.sha256 || await sha256File(tmpExe) !== manifest.original.exe.sha256) refuse('restore staging hash mismatch');
     assertGameNotRunning();
     progress.installing = true;
-    fs.renameSync(tmpAsar, p.asar);
-    fs.renameSync(tmpExe, p.exe);
+    renameRetrying(tmpAsar, p.asar);
+    renameRetrying(tmpExe, p.exe);
   } finally {
     progress.installing = was;
-    for (const t of [tmpAsar, tmpExe]) if (fs.existsSync(t)) fs.rmSync(t);
+    for (const t of [tmpAsar, tmpExe]) removeRetrying(t);
   }
   if (await sha256File(p.asar) !== manifest.original.asar.sha256 || await sha256File(p.exe) !== manifest.original.exe.sha256) refuse('after restore the files do not match the originals');
 }
@@ -667,7 +682,7 @@ export async function repair({ game, backup }) {
   const exeBuf = fs.readFileSync(p.exe);
   if (exeIntegrity(exeBuf).hash === header.hash) return { changed: false };
   assertGameNotRunning();
-  for (const t of [`${p.asar}.wlfmod-tmp`, `${p.exe}.wlfmod-tmp`]) if (fs.existsSync(t)) fs.rmSync(t);
+  for (const t of [`${p.asar}.wlfmod-tmp`, `${p.exe}.wlfmod-tmp`]) removeRetrying(t);
   const asarSha = await sha256File(p.asar), exeSha = sha256(exeBuf);
   const known = (m, part, sha) => [m.original, m.patched, m.pending].some(x => x && x[part] && x[part].sha256 === sha);
   let b = backupManifests(backup).find(x => known(x.m, 'asar', asarSha) && known(x.m, 'exe', exeSha));

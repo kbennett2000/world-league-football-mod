@@ -27,7 +27,7 @@ const SEA_FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 const log = (...a) => console.log(...a);
 const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
 
-const TARGETS = {
+export const TARGETS = {
   'linux-x64': { archive: `node-v${NODE_VERSION}-linux-x64.tar.xz`, member: `node-v${NODE_VERSION}-linux-x64/bin/node`, exe: 'wlf-mod', folder: 'wlf-mod', zip: 'linux-x64' },
   'win-x64': { archive: `node-v${NODE_VERSION}-win-x64.zip`, member: `node-v${NODE_VERSION}-win-x64/node.exe`, exe: 'wlf-mod.exe', folder: 'WLF Mod', zip: 'windows-x64' },
 };
@@ -39,7 +39,7 @@ async function download(url) {
 }
 
 /** The official Node.js binary for a target, downloaded once and checked against nodejs.org's SHASUMS256.txt. */
-async function nodeBinary(t) {
+export async function nodeBinary(t) {
   fs.mkdirSync(CACHE, { recursive: true });
   const base = `https://nodejs.org/dist/v${NODE_VERSION}/`;
   const sumsFile = path.join(CACHE, `SHASUMS256-v${NODE_VERSION}.txt`);
@@ -57,7 +57,9 @@ async function nodeBinary(t) {
   if (!fs.existsSync(out)) {
     const dir = path.join(CACHE, `x-${t.archive}`);
     fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
-    if (t.archive.endsWith('.zip')) execFileSync('unzip', ['-q', file, t.member, '-d', dir]);
+    // Windows: its own tar.exe (bsdtar) reads zip files; Linux: unzip and GNU tar.
+    if (process.platform === 'win32') execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', file, '-C', dir, t.member]);
+    else if (t.archive.endsWith('.zip')) execFileSync('unzip', ['-q', file, t.member, '-d', dir]);
     else execFileSync('tar', ['-xJf', file, '-C', dir, t.member]);
     fs.renameSync(path.join(dir, t.member), out);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -90,6 +92,29 @@ export function stripSignature(buf) {
 /** 2 = Windows GUI (no console window), 3 = console. */
 export function setSubsystem(buf, value) { const { subsystem } = peOffsets(buf); buf.writeUInt16LE(value, subsystem); return buf; }
 export function peInfo(buf) { const o = peOffsets(buf); return { subsystem: buf.readUInt16LE(o.subsystem), signature: buf.readUInt32LE(o.security + 4) }; }
+
+/**
+ * A single executable from one CommonJS script, for the native target of this machine (tests use it for a fake game). `gui` marks a
+ * Windows exe as windowed.
+ */
+export async function makeSea({ script, out, gui = false }) {
+  const { inject } = require('postject');
+  const name = process.platform === 'win32' ? 'win-x64' : 'linux-x64';
+  const work = `${out}.sea`;
+  fs.mkdirSync(work, { recursive: true });
+  const main = path.join(work, 'main.cjs'), blob = path.join(work, 'prep.blob'), config = path.join(work, 'sea-config.json');
+  fs.writeFileSync(main, script);
+  fs.writeFileSync(config, JSON.stringify({ main, output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }));
+  execFileSync(process.execPath, ['--experimental-sea-config', config], { stdio: 'ignore' });
+  let bin = fs.readFileSync(await nodeBinary(TARGETS[name]));
+  if (name.startsWith('win')) bin = stripSignature(bin);
+  fs.writeFileSync(out, bin);
+  await inject(out, 'NODE_SEA_BLOB', fs.readFileSync(blob), { sentinelFuse: SEA_FUSE });
+  if (name.startsWith('win') && gui) fs.writeFileSync(out, setSubsystem(fs.readFileSync(out), 2));
+  fs.chmodSync(out, 0o755);
+  fs.rmSync(work, { recursive: true, force: true });
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Zip (deflate), with Unix permissions so the Linux program stays executable
@@ -214,6 +239,8 @@ async function main() {
     ]));
     out[name] = { exe, zip, exeSha: sha256(exeBuf), zipSha: sha256(fs.readFileSync(zip)) };
     log(`${t.zip}: ${path.relative(ROOT, exe)} (${(exeBuf.length / 1048576).toFixed(1)} MB), ${path.relative(ROOT, zip)} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB)`);
+    log(`${t.zip}: sha256 ${out[name].exeSha}  ${t.exe}`);
+    log(`${t.zip}: sha256 ${out[name].zipSha}  ${path.basename(zip)}`);
   }
   fs.writeFileSync(path.join(DIST, 'SHA256SUMS.txt'), Object.values(out).map(o => `${o.zipSha}  ${path.basename(o.zip)}`).join('\n') + '\n');
   log('done: dist/');

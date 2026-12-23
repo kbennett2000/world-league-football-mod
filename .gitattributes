@@ -1,0 +1,5 @@
+# Text files keep LF line endings on every OS (Windows checkouts included), so a build is the same everywhere.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

@@ -54,10 +54,12 @@ test('plain-English messages for the usual refusals', () => {
   assert.match(plain(new Error('boom')), /^Something went wrong: boom/);
 });
 
-test("arguments: a single executable repeats its own path; anything that isn't a command is Steam's game command", () => {
-  assert.deepEqual(programArgs(['node', '/x/main.mjs', 'status'], false), ['status']);
-  assert.deepEqual(programArgs([process.execPath, process.execPath, 'install', '--yes'], true), ['install', '--yes']);
-  assert.deepEqual(programArgs([process.execPath, '/s/reaper', 'SteamLaunch'], true), ['/s/reaper', 'SteamLaunch']);
+test('arguments: from source, and as a single executable (which always repeats its own path, as typed)', () => {
+  assert.deepEqual(programArgs(['node', '/x/main.mjs', 'status']), ['status']);
+  assert.deepEqual(programArgs([process.execPath, process.execPath, 'install', '--yes']), ['install', '--yes']);
+  // typed in a Windows terminal as "wlf-mod install": argv[1] is "wlf-mod", not the full path with ".exe"
+  assert.deepEqual(programArgs(['C:\\Games\\WLF Mod\\wlf-mod.exe', 'wlf-mod', 'install']), ['install']);
+  assert.deepEqual(programArgs([process.execPath, process.execPath, '/s/reaper', 'SteamLaunch']), ['/s/reaper', 'SteamLaunch']);
 });
 
 test('a picked folder may be the game folder, its parent, a library, or the exe itself', async () => {
@@ -87,4 +89,16 @@ test('backups: earlier ./backup folders are recognised, and copied into the per-
   assert.equal(JSON.stringify(legacyFiles.map(d => fs.readFileSync(path.join(d, 'manifest.json'), 'utf8'))), before, 'the old backup is untouched');
   const again = await P.inspect({ game: game.game, backup: roots });
   assert.ok(again.original && again.original.primary, 'from now on the per-user copy is used');
+});
+
+test('Windows: a rename or delete refused for a moment (antivirus scanning) is retried; other errors and other OSes are not', () => {
+  let n = 0;
+  const flaky = () => { if (++n < 3) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return 'done'; };
+  assert.equal(P.retryBusy(flaky, { platform: 'win32', waits: [1, 1, 1] }), 'done');
+  assert.equal(n, 3);
+  n = 0;
+  assert.throws(() => P.retryBusy(flaky, { platform: 'linux', waits: [1, 1, 1] }), /EPERM/);
+  assert.throws(() => P.retryBusy(() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); }, { platform: 'win32', waits: [1] }), /ENOENT/);
+  n = -10;
+  assert.throws(() => P.retryBusy(flaky, { platform: 'win32', waits: [1, 1] }), /EPERM/, 'gives up after the last wait');
 });
