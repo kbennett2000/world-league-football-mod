@@ -14,7 +14,7 @@ const ONCE_IN_CLASS = ['static liveOn=!1;', 'static liveScreenHeld=!1;', 'static
 
 /** The main script: a class with the anchored methods and flags, and the other checked texts in a comment. */
 export function mainScript({ renameAnchor = null } = {}) {
-  const inClass = new Set([...ONCE_IN_CLASS, P.HOOK_ANCHOR, P.ADVANCE_ANCHOR, P.SETTLE_ANCHOR, P.STORE_ANCHOR, 'static liveEditStatus(){', 'static nextUserMatch(', 'static notify(){', 'static currentDate(']);
+  const inClass = new Set([...ONCE_IN_CLASS, P.HOOK_ANCHOR, P.ADVANCE_ANCHOR, P.SETTLE_ANCHOR, P.AFTER_MATCH_ANCHOR, P.STORE_ANCHOR, 'static liveEditStatus(){', 'static nextUserMatch(', 'static notify(){', 'static currentDate(']);
   const rest = P.MAIN_CHECKS.map(([, text]) => text).filter(t => !inClass.has(t));
   let src = `class Store{${ONCE_IN_CLASS.join('')}static state=null;static date="2030-01-01";
 static currentDate(){return this.date}
@@ -25,6 +25,7 @@ ${P.STORE_ANCHOR}return{success:!1,key:"ledit.error.unknown"}}
 ${P.HOOK_ANCHOR}return!0}
 ${P.ADVANCE_ANCHOR}return a}
 ${P.SETTLE_ANCHOR}return!0}
+${P.AFTER_MATCH_ANCHOR}return!1}
 }
 /* ${rest.join('\n   ')} */
 const moneyCap=2e9,unused=0;

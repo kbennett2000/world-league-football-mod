@@ -6,5 +6,7 @@
   "includeReputation": true,
   "cachingTarget": 2000000000,
   "hotkey": "Ctrl+Shift+M",
-  "preMatchBless": true
+  "preMatchBless": true,
+  "logoPreview": true,
+  "inboxAfterMatch": true
 }

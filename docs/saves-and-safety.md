@@ -22,6 +22,8 @@ The mod's changes count as edits:
 - The panel's buttons (bless, curse, team bless, team curse, Ca-ching) count as well. The panel warns you before the first one
   in a career that isn't marked yet.
 - Turning off the pre-match bless doesn't stop the match-day boost.
+- Marking your inbox read after a match is **not** an edit: it is the same as clicking **Mark all read** yourself. The
+  full-size logos only show pictures and change nothing.
 
 **If you want a career to keep earning achievements, don't play it with the mod installed.** Remove the mod first (see
 [Removing the mod](remove.md), and clear the launch option too), and put it back when you play your modded career.

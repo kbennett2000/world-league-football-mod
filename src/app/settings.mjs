@@ -15,6 +15,8 @@ const NOTES = {
   _cachingTarget: 'What Ca-ching sets your club\'s money to (1 to 2000000000).',
   _hotkey: 'Keys that open and close the mod panel in the game, like Ctrl+Shift+M.',
   _preMatchBless: 'true: before each of your matches, bless every player in your first-team squad (no renaming). false: off.',
+  _logoPreview: 'true: when you point at a club\'s logo in the game, it is shown full size beside the mouse. false: off.',
+  _inboxAfterMatch: 'true: after each of your matches, your inbox is marked read so Continue works straight away (letters that need your decision stay unread). false: off.',
 };
 
 /** The defaults: the settings built into the panel's source. */

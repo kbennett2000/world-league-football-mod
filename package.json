@@ -1,7 +1,7 @@
 {
   "name": "wlf-mod",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Install, remove and auto re-apply a mod for World League Football (Steam): pre-match full squad, curse/bless, ca-ching",
   "license": "Unlicense",
   "type": "module",

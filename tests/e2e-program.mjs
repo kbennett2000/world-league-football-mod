@@ -302,7 +302,7 @@ async function main() {
   if (STANDALONE) check(/choose "Install the mod": it sets up the program/.test(r.out) && !/%command%/.test(r.out), '(D1) status shows no launch option before the program copy exists (it points to Install instead)');
   r = run(D, ['install', '--yes'], { cwd: checkout });
   check(r.code === 0 && /already installed/.test(r.out) && fs.readdirSync(path.join(D.data, 'backups')).length === 1 && legacyManifest() === lm,
-    '(D1) Install on it: already installed; the old backup is copied into the per-user folder (and left untouched)');
+    '(D1) Install on it: already installed; the old backup is copied into the per-user folder (and left untouched)', r.out);
   if (STANDALONE) {
     const steamWrapper = path.join(D.data, PROGRAM_NAME);
     const cmdD = steamCommand(DG.game);

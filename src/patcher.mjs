@@ -178,8 +178,20 @@ export const ADVANCE_CODE = 'static*advanceCalendarToParts(...a){const k=this.__
 export const SETTLE_ANCHOR = 'static async settleGuarded(){';
 export const SETTLE_CODE = 'static async settleGuarded(...a){const r=await this.__wlfModOrigSettleGuarded(...a);this.__wlfModMatchDay("load");return r}'
   + 'static async __wlfModOrigSettleGuarded(){';
+// After one of the user's matches: every way his match ends (live screen, instant result, touchline ban, resumed match, sliced or
+// not) adopts the result through adoptLiveResult, which returns true only when it adopted the user's own next match. The wrapper
+// then tells wlf-mod.js (globalThis.__wlfModAfterMatch), which waits for the game to finish processing the round and marks the
+// inbox read with the game's own markInboxMessagesRead (docs/developers/FINDINGS.md section 10). Nothing else changes.
+export const AFTER_MATCH_ANCHOR = 'static adoptLiveResult(a,t,o){';
+export const AFTER_MATCH_CODE = 'static adoptLiveResult(...a){const r=this.__wlfModOrigAdoptLiveResult(...a);'
+  + 'if(r)try{const f=globalThis.__wlfModAfterMatch;typeof f=="function"?f(this,a[0]):console.warn("[wlf-mod] inbox after match: not loaded")}'
+  + 'catch(e){try{console.warn("[wlf-mod] inbox after match: error "+String(e&&e.stack||e).slice(0,300))}catch{}}return r}'
+  + 'static __wlfModOrigAdoptLiveResult(a,t,o){';
 /** Each anchor in the game's main script and what replaces it. The replacement keeps the anchor's function as __wlfModOrig…. */
-export const REPLACEMENTS = [[HOOK_ANCHOR, () => HOOK_CODE], [ADVANCE_ANCHOR, () => ADVANCE_CODE], [SETTLE_ANCHOR, () => SETTLE_CODE]];
+export const REPLACEMENTS = [[HOOK_ANCHOR, () => HOOK_CODE], [ADVANCE_ANCHOR, () => ADVANCE_CODE], [SETTLE_ANCHOR, () => SETTLE_CODE],
+  [AFTER_MATCH_ANCHOR, () => AFTER_MATCH_CODE]];
+/** The original functions the replacements keep, each named twice in the patched script (its definition and its call). */
+export const ORIGINALS = ['__wlfModOrigPrepareNextMatchParts', '__wlfModOrigAdvanceCalendarToParts', '__wlfModOrigSettleGuarded', '__wlfModOrigAdoptLiveResult'];
 export const STORE_CODE = 'static{globalThis.__wlfModStore=this}';
 export const INDEX_ANCHOR_RE = /<script type="module" crossorigin src="\/assets\/index-[^"]+\.js"><\/script>/g;
 export const PANEL_TAG = '<script type="module" src="/assets/wlf-mod.js"></script>';
@@ -214,6 +226,27 @@ export const MAIN_CHECKS = [
   ['abilities not editable error', 'ledit.player.error.noAbilities', 'some'],
   ['the 24 abilities', JSON.stringify(['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique', 'finishing', 'longShots', 'tackling', 'marking', 'offBall', 'composure', 'aggression', 'decisions', 'reflexes', 'handling', 'gkPositioning', 'kicking', 'freeKick', 'penalty']), 'some'],
   ['the 9 ability components', JSON.stringify(['heading', 'jumping', 'firstTouch', 'goalkeeperAerial', 'positioning', 'workRate', 'agility', 'oneOnOnes', 'commandOfArea']), 'some'],
+  // Inbox read after a match (FINDINGS 10): the hook, the game's own mark-read action, the processing flags it waits for, and the
+  // letters that hold Continue until answered (left unread; wlf-mod.js isDecisionLetter mirrors these rules).
+  ['after-match anchor', AFTER_MATCH_ANCHOR, 'once'],
+  ['inbox mark read action', 'static markInboxMessagesRead(a){', 'once'],
+  ['inbox mark all read action', 'static markAllInboxMessagesRead(){', 'once'],
+  ['pre-walk stop', 'static peekPreWalkStop(){', 'once'],
+  ['round slicing flag', 'static slicing=!1;', 'once'],
+  ['shared career clock', 'static sharedClock=!1;', 'once'],
+  ['pick-eleven letters', 'a.kind==="TACTICS_TOUR"||a.kind==="PICK_ELEVEN"', 'once'],
+  ['registration letters', 'e.kind==="REGISTRATION_DUE"||e.kind==="REGISTRATION_READY"||e.kind==="REGISTRATION_QUOTA_DUE"||e.kind==="REGISTRATION_QUOTA_READY"', 'once'],
+  ['euro registration letters', 'e.kind==="EURO_REGISTRATION_DUE"||e.kind==="EURO_REGISTRATION_READY"', 'once'],
+  ['registration confirm', '"REGISTRATION_CONFIRM"', 'some'],
+  ['euro registration confirm', '"EURO_REGISTRATION_CONFIRM"', 'some'],
+  ['sign confirm', '"SIGN_CONFIRM"', 'some'],
+  ['loan option decision', 'a.kind!=="LOAN_OPTION_DECISION"', 'some'],
+  ['loan option actions', '"EXERCISE_LOAN_OPTION","DECLINE_LOAN_OPTION"', 'some'],
+  ['final contract renewal', 'contract_renewal_final_', 'some'],
+  ['accept renewal', '"ACCEPT_RENEWAL"', 'some'],
+  // Logo preview (FINDINGS 9): the crest component's box and its drawn badge, which wlf-mod.js finds on the page.
+  ['club crest box', 'wlf-crestbox', 'once'],
+  ['club crest badge', '"wlf-crest__band"', 'once'],
 ];
 
 /** Checks every anchor in the main script. Returns a list of problems (empty when all good). */
@@ -236,9 +269,7 @@ export function patchMain(src) {
   let out = src;
   for (const [anchor, code] of REPLACEMENTS) out = out.replace(anchor, code);
   out = out.replace(STORE_ANCHOR, () => STORE_CODE + STORE_ANCHOR);
-  for (const orig of ['__wlfModOrigPrepareNextMatchParts', '__wlfModOrigAdvanceCalendarToParts', '__wlfModOrigSettleGuarded']) {
-    if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
-  }
+  for (const orig of ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
   for (const [, code] of REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
   if (countOf(out, STORE_CODE) !== 1) refuse('main script: patch did not apply as expected');
   return out;
@@ -255,11 +286,16 @@ export function patchIndex(html) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // Config and panel
 
+/** Settings a settings file may leave out (it was written before they existed), with the value they then take. */
+export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true };
+
 export function loadConfig(file) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { refuse(`config ${file}: ${e.message}`); }
   for (const k of Object.keys(cfg ?? {})) if (k.startsWith('_')) delete cfg[k]; // "_about" and similar keys are notes for people
-  const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean' };
+  // Switches added in 1.1.0: a settings file from before then has no line for them, and they are on.
+  for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = v;
+  const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {

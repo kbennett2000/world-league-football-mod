@@ -10,7 +10,7 @@ everything they do.
 
 ## What it does, technically
 
-A mod for World League Football (Steam app 5484940), for Windows 10/11 and Linux including Steam Deck (Proton). It does two things:
+A mod for World League Football (Steam app 5484940), for Windows 10/11 and Linux including Steam Deck (Proton). It does four things:
 
 - **On every match day of yours** it heals injuries, clears bans, and sets energy and morale to full for your squad. These are the
   same four actions as the game editor's whole-squad buttons. Then it **blesses your first-team squad's stats** (pre-match bless,
@@ -31,6 +31,12 @@ A mod for World League Football (Steam app 5484940), for Windows 10/11 and Linux
     the minimum or maximum. Reputation and aggression follow the settings below.
   - **Team curse / Team bless**: the same for every first-team player of a club.
   - **Ca-ching**: your club's money set to €2,000,000,000 (the game editor's maximum).
+- **After each match of yours** (on by default, `inboxAfterMatch`) it marks your inbox read with the game's own action, so
+  **Continue** isn't held by unread messages. Letters that need a decision stay unread, and messages that arrive later in the same
+  post-match processing are marked too. Details: [FINDINGS.md section 10](FINDINGS.md#10-inbox-marking-messages-read-after-a-match-added-for-110).
+- **Full-size club logos on mouse over** (on by default, `logoPreview`): hovering any club crest shows the original picture at its
+  natural size (or the drawn badge at 512 px) beside the cursor, shrunk only to fit the window. Details and the largest sizes the
+  game keeps: [FINDINGS.md section 9](FINDINGS.md#9-club-crests-every-way-the-game-draws-one-and-the-largest-it-keeps-added-for-110).
 
 Every change goes through the game's own editor (`liveEdit`), so the game validates it, recalculates market value and star status,
 and saves it with the career. The career gets the game's usual "edited career" mark, and edited careers earn no achievements.
@@ -64,6 +70,7 @@ npm run build                  # dist/wlf-mod-<version>-windows-x64.zip and -lin
 node tools/build.mjs win-x64   # one program only (win-x64 or linux-x64)
 node tests/check-build.mjs     # checks the built zips and programs
 node tests/e2e-program.mjs     # the built program for this OS, end to end, on a synthetic game in fake Steam setups
+node tests/browser-logo.mjs    # the logo preview in real headless Chrome (CHROME=… to choose; skips if none is found)
 npm start                      # the program from source (same as the menu)
 ```
 
@@ -97,7 +104,8 @@ It uses `./backup` and `wlf-mod.config.json` in the checkout. `tools/wlf-launch.
 `.github/workflows/ci.yml` runs on pull requests (and by hand), not on pushes to main, and skips changes to docs alone, to keep
 Actions minutes low (the repository is private; Windows minutes count double).
 
-- **Linux job**: builds both programs, runs the unit tests and `tests/check-build.mjs`, then `tests/e2e-program.mjs` twice: as
+- **Linux job**: builds both programs, runs the unit tests, `tests/check-build.mjs` and `tests/browser-logo.mjs` (the logo
+  preview in the runner's Chrome), then `tests/e2e-program.mjs` twice: as
   usual, and with `WLF_MOD_E2E_RUNNABLE=1 WLF_MOD_E2E_LOGONLY=1` (the game's exe is a runnable recorder, Steam's command has the
   Windows shape, results come from exit codes and the log only).
 - **Windows job** (windows-latest): builds the Windows program, runs the unit tests (including `tests/windows.test.mjs`: the
@@ -126,17 +134,22 @@ The program's `settings.json` (menu > Open settings) has these values, each with
 | `cachingTarget` | `2000000000` | What Ca-ching sets your club's money to (at most 2,000,000,000) |
 | `hotkey` | `"Ctrl+Shift+M"` | Opens and closes the panel |
 | `preMatchBless` | `true` | `true`: before each of your matches, bless the stats of every player in your first-team squad (no renaming). `false`: off. Also switchable in the panel. |
+| `logoPreview` | `true` | `true`: hovering a club logo shows it full size beside the mouse. `false`: off. Also switchable in the panel. |
+| `inboxAfterMatch` | `true` | `true`: after each of your matches, mark the inbox read (decisions stay unread). `false`: off. Also switchable in the panel. |
+
+A settings file from an older version without `logoPreview` or `inboxAfterMatch` still works: missing switches count as `true`.
 
 The settings are built into the game files when the mod is installed, so **after editing the file, choose Install the mod again** (or
 just start the game, if the launch option is set). From a source checkout: `revert`, then `apply`.
 
-**The default last names, bless and curse aggression, and pre-match bless can also be changed in the game:** open the panel →
+**The default last names, bless and curse aggression, and the three switches can also be changed in the game:** open the panel →
 **Settings**:
 - type a new last name or an aggression from 1 to 99, then press Enter or click outside the box;
-- tick or untick **Bless my squad before each match**.
+- tick or untick **Bless my squad before each match**, **Show club logos full size on mouse over** or **Mark my inbox read after
+  each match**.
 
 Each change is saved at once and kept across restarts (in the game's local storage, under the key `wlf-mod.settings`). Once any
-panel setting is saved, the panel's five settings win over the ones built into the game files (from `settings.json`, or from
+panel setting is saved, the panel's seven settings win over the ones built into the game files (from `settings.json`, or from
 `wlf-mod.config.json` when installed with `tools/patch.mjs`). **Reset to defaults** removes the saved key, so the built-in values
 apply again.
 
@@ -170,6 +183,16 @@ Each step shows `ok`, `nothing to change`, `refused (<game reason>)` or `error <
 error is written as a warning. `refused (ledit.block.match)` means the game thinks a match is still on, and `(another match
 pending: …)` names it. Lines starting `[wlf-mod] pre-match bless` give per-player bless failures. If the pre-match step ever seems to
 stop, these lines say which step and why.
+
+**Inbox log:** after each of your matches the mod writes one line, the same way:
+
+```
+[wlf-mod] inbox after match <fixture>: 6 marked read; left for you to answer: PICK_ELEVEN
+```
+
+A reason in brackets at the end, such as `(another career was loaded)` or `(stopped waiting)`, says why it ended early. `skipped,
+shared career` means a multiplayer career, where it does nothing. A warning with `error` names what went wrong; the match result is
+never affected.
 
 **For one player only:** the last-name box next to each Curse/Bless button starts with the default. Type something else before
 pressing the button.
