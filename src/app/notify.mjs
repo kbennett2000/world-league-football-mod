@@ -33,6 +33,7 @@ function startDetached(cmd, args) {
 /** The Windows notification: a balloon from the notification area (shown as a toast on Windows 10/11), kept for `seconds`. */
 export function windowsNotifyScript(title, message, seconds = 25) {
   return [
+    "$ProgressPreference = 'SilentlyContinue'",
     'Add-Type -AssemblyName System.Windows.Forms',
     'Add-Type -AssemblyName System.Drawing',
     '$n = New-Object System.Windows.Forms.NotifyIcon',

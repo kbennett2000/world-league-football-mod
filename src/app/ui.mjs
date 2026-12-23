@@ -105,7 +105,8 @@ export function runPs(script, { timeout } = {}) {
   const r = spawnSync('powershell.exe', [...PS_ARGS, psEncoded(script)], { encoding: 'utf8', windowsHide: true, ...(timeout ? { timeout } : {}) });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim(), error: r.error };
 }
-const PS_HEAD = `Add-Type -AssemblyName System.Windows.Forms
+const PS_HEAD = `$ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $first = New-Object System.Windows.Forms.Form

@@ -32,7 +32,7 @@ $probeTimer = New-Object System.Windows.Forms.Timer
 $probeTimer.Interval = 1500
 $probeTimer.Add_Tick({
   $probeTimer.Stop()
-  $h = [WlfProbe.U]::FindWindow($null, ${psq(title)})
+  $h = [WlfProbe.U]::FindWindow([NullString]::Value, ${psq(title)})
   [System.IO.File]::WriteAllText(${psq(file)}, "found=$($h -ne [IntPtr]::Zero) visible=$([WlfProbe.U]::IsWindowVisible($h))")
   ${action}
 })
@@ -80,7 +80,8 @@ test('Windows: the notification script runs (notification-area balloon), with no
   const r = spawnSync('powershell.exe', [...NOTIFY_PS_ARGS, psEncoded(windowsNotifyScript('World League Football mod: mod not applied', "This version of the game has changed in a way the mod doesn't recognise yet. The game started without the mod.", 1))],
     { encoding: 'utf8', windowsHide: true, timeout: 60000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal((r.stderr || '').trim(), '');
+  // PowerShell may report progress records on its error stream (CLIXML); only error records count.
+  assert.ok(!/S="Error"|Exception|CategoryInfo/.test(r.stderr || ''), r.stderr);
 });
 
 test('Windows (for the record): without the invisible first window, is the menu hidden?', { skip }, () => {
