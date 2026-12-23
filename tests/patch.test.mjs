@@ -17,9 +17,17 @@ const STUB = '(class S{static state=null;static match=null;static calls=[];stati
   + 'static advanceCalendarTo(a,t=!1){const g=this.advanceCalendarToParts(a,t);for(;!g.next().done;);}'
   + 'static async settleGuarded(){this.settled=(this.settled|0)+1}'
   + 'static*prepareNextMatchParts(){if(!this.state)return!1;const m=this.nextUserMatch();if(m&&m.date&&m.date>this.date)yield*this.advanceCalendarToParts(m.date,!0);yield*this.advance();return!0}'
-  + 'static prepareNextMatch(){const a=this.prepareNextMatchParts();let t=a.next();for(;!t.done;)t=a.next();return t.value}})';
+  + 'static prepareNextMatch(){const a=this.prepareNextMatchParts();let t=a.next();for(;!t.done;)t=a.next();return t.value}'
+  // adoptLiveResult as the game's: true only for the user's own next match, not yet played (it then writes the result's letters)
+  + 'static adoptLiveResult(a,t,o){if(!this.state)return!1;const n=this.nextUserMatch();if(!n||n.id!==a||n.played)return!1;if(this.adoptThrows)throw new Error("adopt failed");'
+  + 'n.played=!0;for(const l of this.newLetters||[])this.state.inboxMessages.unshift(l);return!0}'
+  // the inbox actions as the game's (markInboxMessagesRead: read = true for those ids, then a light save and a refresh)
+  + 'static slicing=!1;static sharedClock=!1;static saves=0;static saveLightAndNotify(){this.saves++;this.notify()}'
+  + 'static markInboxMessagesRead(a){if(!this.state?.inboxMessages)return;const t=new Set(a);let o=!1;for(const n of this.state.inboxMessages)t.has(n.id)&&!n.read&&(n.read=!0,o=!0);o&&this.saveLightAndNotify()}'
+  + 'static markAllInboxMessagesRead(){!this.state||!this.state.inboxMessages||(this.state.inboxMessages.forEach(m=>m.read=!0),this.saveLightAndNotify())}'
+  + 'static peekPreWalkStop(){return this.preWalk}})';
 
-const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; return new Function(`return ${P.patchMain(STUB)}`)(); };
+const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; delete globalThis.__wlfModAfterMatch; return new Function(`return ${P.patchMain(STUB)}`)(); };
 
 test('store is exposed to the panel', () => {
   const S = load();

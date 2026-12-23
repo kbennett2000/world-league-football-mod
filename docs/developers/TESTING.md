@@ -76,6 +76,15 @@ clean separation.
    - your club's money shows **€2,000,000,000** and the change appears in the finances.
 5. **Settings:** change the curse last name in the panel's Settings, quit and relaunch, and check it's still there and used by Curse.
    Then **Reset to defaults** and check it's back to "curse".
+6. **Full-size logos (1.1.0):** point at club logos on several screens (league table, fixtures, club page, transfer lists, the
+   live-match board). After a moment a larger copy appears beside the mouse; it disappears when you move away, click, press
+   **Esc** or change screen, and clicks still reach what's underneath. A club with no picture shows its drawn badge, large and
+   sharp, in the right colours. Untick **Show club logos full size on mouse over**: nothing appears.
+7. **Inbox after a match (1.1.0):** play one of your matches. When you're back in the office, the inbox has no unread messages
+   except any that need a decision (pick your eleven, a registration on deadline day, a signing to confirm, a loan option, the
+   final contract offer), and **Continue** works straight away. Nothing was answered or deleted. The game's log has one line like
+   `[wlf-mod] inbox after match <fixture>: 6 marked read`. Untick **Mark my inbox read after each match** and play another: the
+   messages stay unread.
 
 ## The standalone program (wlf-mod / wlf-mod.exe)
 
@@ -97,6 +106,36 @@ clean separation.
   dialogs on a real desktop (CI checks they are visible, nobody saw them).
 
 ## What's proven, and what isn't
+
+### 1.1.0: full-size logos and inbox after a match
+
+Proven on this computer without the game running (2026-12-23):
+
+- **Unit tests 99, 93 pass, 0 fail** (6 Windows-only skipped). New: `tests/inbox.test.mjs` and `tests/logo.test.mjs`.
+  - **Inbox:** the patched `adoptLiveResult` on a stub store with the game's mark-read action: marks everything up to the match
+    day with one save and one log line, changing only `read`; messages arriving later in the same processing; waiting while the
+    round is still processed; decision letters left unread and named in the log (and marked once answered); future-dated letters
+    left alone; switch off in the config or in the panel; nothing outside his own matches; stopping on a date change, a pending
+    match, a different career, the time limit; shared careers skipped; errors logged without touching the match result; a new
+    match ending the previous watch.
+  - **Logos:** in a fake page: full size at the cursor, shrunk only to fit (2048 → 558 in an 800 × 600 window) and flipped at the
+    edges; the badge at 512 with its colours copied; crests added after start; never stuck (crest removed or moved, click, Escape,
+    window blur, page hidden, switch off, leaving before the pause, moving to the next crest, uninstall); a 5,000-row table adds no
+    listeners per row and 20,000 events take under 1 s; pictures still loading and broken ones.
+- **Real browser, 20/20** (`node tests/browser-logo.mjs`, headless Chrome, also in CI): a 512 logo shown at 512 × 512 beside the
+  cursor; focus kept; the element under the preview still gets the click; a 2048 logo shrunk to fit inside the window; the badge
+  drawn as vector at 512 with matching fills; a crest added later works and removing it hides the preview; one preview element;
+  no listeners on table images; about 0.01 ms of script per mouse move; the switch works both ways.
+- **End-to-end on copies of the current game build, 72/72** (`node tests/e2e-copies.mjs`): the patched main script differs only by
+  the store exposure and the four wrappers; the **shipped** after-match wrapper and **shipped** `wlf-mod.js` together mark the inbox
+  through the game's action, keep tomorrow's letter and the pick-eleven decision unread, leave the game's answer unchanged and
+  write one line; the shipped `wlf-mod.js` passes the real-browser test; apply is **refused** with nothing changed when the
+  after-match anchor or the crest box is renamed.
+- **The built 1.1.0 program**, end to end on a synthetic game: 45/45, and 44/44 in the Windows-shaped log-only mode. An install made
+  by 1.0 is updated to 1.1.0 by the next start (its settings lack the two new switches, so they count as changed).
+
+Not proven (needs the game, see checklist 6 and 7): the preview on the real game screens and the live-match board, the badge's
+look, the inbox after a real match, Continue straight afterwards, and the log line in `wlf-log.txt`.
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
 

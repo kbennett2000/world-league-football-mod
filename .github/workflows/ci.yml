@@ -35,6 +35,8 @@ jobs:
       - run: node tools/build.mjs
       - run: npm test
       - run: node tests/check-build.mjs
+      - name: Logo preview in a real browser (headless Chrome)
+        run: node tests/browser-logo.mjs
       - name: End-to-end, Linux program
         run: node tests/e2e-program.mjs
       - name: End-to-end, Linux program, Windows-style game command, results from exit codes and the log only

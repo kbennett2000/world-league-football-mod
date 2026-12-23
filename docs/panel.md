@@ -60,7 +60,8 @@ You can also click any player in the club's list to bless or curse just that pla
 
 ## Settings in the panel
 
-At the bottom, under **Settings**, you can change the default last names, bless and curse aggression, and turn **Bless my
-squad before each match** on or off. Everything is explained on the [Settings](settings.md) page.
+At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three
+things on or off: **Bless my squad before each match**, **Show club logos full size on mouse over** and **Mark my inbox read
+after each match**. Everything is explained on the [Settings](settings.md) page.
 
 [Home](../README.md) · [← Previous: Installing on Linux and Steam Deck](install-linux.md) · [Next: Settings →](settings.md)

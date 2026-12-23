@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -324,16 +324,19 @@ export function runCaching(store, config = BUILT_IN_CONFIG) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-// Settings (the two default last names, bless and curse aggression, the pre-match bless switch), kept under one key in the game's
+// Settings (the two default last names, bless and curse aggression, and the on/off switches), kept under one key in the game's
 // localStorage
+
+/** The on/off settings. Each is on unless the config or the panel turns it off (a config from before a switch existed has none). */
+export const SWITCHES = ['preMatchBless', 'logoPreview', 'inboxAfterMatch'];
 
 /** The defaults in effect: saved panel settings over the built-in config. Invalid saved values are ignored. */
 export function loadSettings(storage, config = BUILT_IN_CONFIG) {
   const settings = {
     curseLastName: config.curseLastName, blessLastName: config.blessLastName,
     blessAggression: aggressionFor(config, true), curseAggression: aggressionFor(config, false),
-    preMatchBless: config.preMatchBless !== false,
   };
+  for (const key of SWITCHES) settings[key] = config[key] !== false;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -342,7 +345,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
         if (typeof saved?.[key] === 'string' && checkLastName(saved[key]).ok) settings[key] = cleanName(saved[key]);
       }
       for (const key of ['blessAggression', 'curseAggression']) if (validAggression(saved?.[key])) settings[key] = saved[key];
-      if (typeof saved?.preMatchBless === 'boolean') settings.preMatchBless = saved.preMatchBless;
+      for (const key of SWITCHES) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -359,8 +362,8 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validAggression(n)) return { ok: false, error: `Aggression must be a whole number from ${LIMITS.ability[0]} to ${LIMITS.ability[1]}.` };
     clean = n;
-  } else if (key === 'preMatchBless') {
-    if (typeof value !== 'boolean') return { ok: false, error: 'preMatchBless must be on or off' };
+  } else if (SWITCHES.includes(key)) {
+    if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
     clean = value;
   } else return { ok: false, error: 'Unknown setting' };
   const next = { ...loadSettings(storage, config), [key]: clean };
@@ -382,6 +385,356 @@ export function money(amount) {
 export function parseHotkey(text) {
   const parts = String(text || 'Ctrl+Shift+M').split('+').map(s => s.trim().toLowerCase());
   return { ctrl: parts.includes('ctrl'), shift: parts.includes('shift'), alt: parts.includes('alt'), key: parts[parts.length - 1] };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Inbox read after a match (docs/developers/FINDINGS.md section 10)
+//
+// The game's Continue button turns into "Inbox (n)" while letters of the last two days are unread and need an answer or are
+// important; the Inbox page's "Mark all read" (the store's markAllInboxMessagesRead) clears that. After one of the user's matches,
+// once the game has processed the round and written its letters, the mod marks them read with the game's own per-letter action,
+// markInboxMessagesRead(ids), which does the same (read = true, then a light save and a screen refresh). Two kinds of letter are
+// left as they are: letters dated after the match day (not arrived yet), and the decisions the game holds Continue for until they
+// are answered, whether read or not (isDecisionLetter): marking those read would not let the user continue, and leaving them unread
+// keeps them in front of him. Nothing is answered, accepted, rejected, dismissed or deleted.
+
+/**
+ * Whether a letter is one of the decisions the game makes the user answer before Continue moves on, read or not. Mirrors the
+ * game's rules on save-field names (kind, actions[].actionType, resolvedActionId), without their date conditions, so it may keep
+ * a few letters unread a little early, never mark one of them read: picking the eleven, squad registration (league and European),
+ * a player's "sign now" reply, a loan option, and the manager's own final contract renewal.
+ */
+export function isDecisionLetter(state, letter) {
+  if (!letter || letter.resolvedActionId) return false;
+  const has = (...types) => Array.isArray(letter.actions) && letter.actions.some(a => types.includes(a?.actionType));
+  switch (letter.kind) {
+    case 'PICK_ELEVEN': case 'TACTICS_TOUR': return !!state?.elevenToPick;
+    case 'REGISTRATION_DUE': case 'REGISTRATION_READY': case 'REGISTRATION_QUOTA_DUE': case 'REGISTRATION_QUOTA_READY': return has('REGISTRATION_CONFIRM');
+    case 'EURO_REGISTRATION_DUE': case 'EURO_REGISTRATION_READY': return has('EURO_REGISTRATION_CONFIRM');
+    case 'DEAL_PLAYER_REPLY': return has('SIGN_CONFIRM');
+    case 'LOAN_OPTION_DECISION': return has('EXERCISE_LOAN_OPTION', 'DECLINE_LOAN_OPTION');
+    case 'CONTRACT_RENEWAL': return typeof letter.id === 'string' && letter.id.startsWith('contract_renewal_final_') && has('ACCEPT_RENEWAL');
+    default: return false;
+  }
+}
+
+/** The unread letters to mark read (ids) and those left for the user (left): dated up to `upTo` (YYYY-MM-DD), decisions kept. */
+export function inboxToMark(state, upTo, keepIds = new Set()) {
+  const ids = [], left = [];
+  for (const letter of state?.inboxMessages ?? []) {
+    if (!letter || letter.read || typeof letter.id !== 'string') continue;
+    if (upTo && typeof letter.date === 'string' && letter.date > upTo) continue;
+    if (keepIds.has(letter.id) || isDecisionLetter(state, letter)) left.push(letter);
+    else ids.push(letter.id);
+  }
+  return { ids, left };
+}
+
+/** One pass: marks the letters read through the game's own action. Returns {marked, left}: how many the game marked, and the rest. */
+export function markInboxNow(store, upTo) {
+  const state = store?.state;
+  if (!state?.inboxMessages || typeof store.markInboxMessagesRead !== 'function') return { marked: 0, left: [] };
+  const keep = new Set();
+  try { // the game's own word on the decision Continue waits for (without changing anything)
+    const stop = typeof store.peekPreWalkStop === 'function' ? store.peekPreWalkStop() : null;
+    if (stop?.mandatory && stop.stop?.kind === 'MESSAGE' && typeof stop.stop.messageId === 'string') keep.add(stop.stop.messageId);
+  } catch { /* no answer: the kind rules still apply */ }
+  const { ids, left } = inboxToMark(state, upTo, keep);
+  if (!ids.length) return { marked: 0, left };
+  store.markInboxMessagesRead(ids);
+  const want = new Set(ids);
+  let marked = 0;
+  for (const letter of store.state?.inboxMessages ?? []) if (want.has(letter?.id) && letter.read) marked++;
+  return { marked, left };
+}
+
+export const AFTER_MATCH = { tick: 400, settle: 3000, most: 60 * 60 * 1000 };
+
+/**
+ * Called by the patched game (globalThis.__wlfModAfterMatch) right after it adopted the result of one of the user's matches. Watches
+ * until the game has finished processing the round (it may do that in slices, while the match screen is still up), marking the
+ * letters read whenever it is not busy, and goes on for `settle` ms after the last change so that letters written a little later
+ * in the same processing are caught too. It stops early, marking nothing more, when the date changes (the calendar moved on), a
+ * new match is pending, or another career is loaded. At the end it logs one line: "[wlf-mod] inbox after match <fixture>: <n>
+ * marked read" and, when some were left, which kinds. Returns a handle with stop() (for tests).
+ */
+export function startAfterMatch(store, fixtureId, { config = BUILT_IN_CONFIG, storage = null, timers = globalThis, log = console, timing = AFTER_MATCH } = {}) {
+  if (!loadSettings(storage, config).inboxAfterMatch) return null;
+  const state = store?.state;
+  if (!state || store.sharedClock) { if (state) log.info(`[wlf-mod] inbox after match ${fixtureId}: skipped, shared career`); return null; }
+  let day;
+  try { day = store.currentDate(); } catch { return null; }
+  const now = () => (typeof timers.now === 'function' ? timers.now() : Date.now());
+  const started = now(), leftKinds = new Map();
+  let marked = 0, quietSince = null, timer = null, done = false, why = '';
+  const finish = reason => {
+    if (done) return;
+    done = true; why = reason;
+    if (timer !== null) timers.clearInterval(timer);
+    const kinds = [...leftKinds].map(([k, n]) => (n > 1 ? `${k} x${n}` : k)).join(', ');
+    log.info(`[wlf-mod] inbox after match ${fixtureId}: ${marked} marked read${kinds ? `; left for you to answer: ${kinds}` : ''}${why ? ` (${why})` : ''}`);
+    if (active === handle) active = null;
+  };
+  const tick = () => {
+    if (done) return;
+    try {
+      if (store.state !== state) return finish('another career was loaded');
+      if (store.currentDate() !== day) return finish('');
+      if (state.pendingMatch && state.pendingMatch.fixtureId !== fixtureId) return finish('');
+      if (now() - started > timing.most) return finish('stopped waiting');
+      if (store.slicing || store.notifyMuted) { quietSince = null; return; } // still processing the round
+      const r = markInboxNow(store, day);
+      marked += r.marked;
+      leftKinds.clear();
+      for (const letter of r.left) leftKinds.set(letter.kind, (leftKinds.get(letter.kind) ?? 0) + 1);
+      if (r.marked || quietSince === null) quietSince = now();
+      else if (now() - quietSince >= timing.settle) finish('');
+    } catch (e) {
+      log.warn(`[wlf-mod] inbox after match ${fixtureId}: error ${String(e?.message ?? e).slice(0, 200)}`);
+      done = true;
+      if (timer !== null) timers.clearInterval(timer);
+      if (active === handle) active = null;
+    }
+  };
+  const handle = { stop: () => finish('stopped'), tick, get done() { return done; }, get marked() { return marked; } };
+  if (active) active.stop(); // a new match before the last one's watch ended
+  active = handle;
+  timer = timers.setInterval(tick, timing.tick);
+  return handle;
+}
+let active = null;
+
+/** Registers the after-match inbox step where the patched game looks for it (globalThis.__wlfModAfterMatch). */
+export function installAfterMatch(target, config = BUILT_IN_CONFIG, storage = null) {
+  target.__wlfModAfterMatch = (store, fixtureId) => { startAfterMatch(store, fixtureId, { config, storage }); };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Full-size club logos on mouse over (docs/developers/FINDINGS.md section 9)
+//
+// The game draws every club crest with one component: a box (class wlf-crestbox, the club's name as its title) holding either an
+// <img> of the club's logo or, when there is none, a badge drawn as vector art (<svg viewBox="0 0 100 100">). The <img> already
+// loads the whole picture and only shows it small, so the full-size original is that same picture at its natural size. The live
+// match board draws crests as plain <img>s of its own (a class with "crest" in it, or the same pictures). One set of listeners on
+// the document finds the crest under the mouse with closest(), so crests added later need nothing, and long tables cost nothing:
+// no listener per logo and no scan of the page. The preview is one fixed element that ignores the mouse (pointer-events: none),
+// is never focused, and is hidden when the mouse leaves the crest, the crest leaves the page or moves away, the window loses
+// focus, or Escape is pressed.
+
+export const LOGO = { vector: 512, margin: 12, offset: 18, pad: 8, delay: 120 };
+const BADGE_OUTLINE = 'M7 25 L94 17'; // the start of the game's drawn badge (its first path), also inside an SVG picture of it
+
+/** Whether a picture address is one the game uses for a club crest (see FINDINGS 9.1), when the <img> has no crest class. */
+export function isCrestSource(src, knownLogo = () => false) {
+  if (typeof src !== 'string' || !src) return false;
+  if (/^wlf:\/\/mods\/[a-z0-9.-]+\/logos\//i.test(src)) return true;
+  if (/^(?:[a-z]+:\/\/[^/]+)?\/logos\/[a-z0-9_]+\.(?:webp|png)(?:[?#].*)?$/i.test(src)) return true;
+  if (/^data:image\/svg\+xml/i.test(src)) {
+    let text = src;
+    try { text = decodeURIComponent(src); } catch { /* keep as is */ }
+    return text.includes(BADGE_OUTLINE);
+  }
+  return /^data:image\/(?:png|webp);base64,/i.test(src) && !!knownLogo(src);
+}
+
+const classOf = el => String(el?.className?.baseVal ?? el?.className ?? '');
+
+/**
+ * The club crest an element belongs to, or null: {anchor, img} for a picture, {anchor, svg} for a drawn badge. `anchor` is the element
+ * the mouse must stay over. Elements of the mod's own panel and preview are never crests.
+ */
+export function crestAt(target, knownLogo) {
+  const el = target?.nodeType === 1 ? target : target?.parentElement;
+  if (!el || typeof el.closest !== 'function') return null;
+  if (el.closest('#wlfm, #wlfm-logo, #wlfm-toggle')) return null;
+  const box = el.closest('.wlf-crestbox');
+  if (box) {
+    const img = box.querySelector('img');
+    if (img) return { anchor: box, img };
+    const svg = box.querySelector('svg');
+    return svg ? { anchor: box, svg } : null;
+  }
+  if (el.tagName === 'IMG' && (/crest/i.test(classOf(el)) || isCrestSource(el.getAttribute('src'), knownLogo))) return { anchor: el, img: el };
+  return null;
+}
+
+/** A picture's size shrunk (never grown) to fit inside the window less the margins and the frame. */
+export function fitSize(width, height, winWidth, winHeight, { margin = LOGO.margin, pad = LOGO.pad, border = 1 } = {}) {
+  const w = Math.max(1, width), h = Math.max(1, height), frame = 2 * margin + 2 * pad + 2 * border;
+  const room = [Math.max(16, winWidth - frame), Math.max(16, winHeight - frame)];
+  const scale = Math.min(1, room[0] / w, room[1] / h);
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)), scale };
+}
+
+/** Where the preview goes: beside the cursor (right and below), flipped left or up when it would leave the window, kept inside it. */
+export function placeBeside(x, y, boxWidth, boxHeight, winWidth, winHeight, { offset = LOGO.offset, margin = LOGO.margin } = {}) {
+  let left = x + offset, top = y + offset;
+  if (left + boxWidth > winWidth - margin) left = x - offset - boxWidth;
+  if (top + boxHeight > winHeight - margin) top = y - offset - boxHeight;
+  left = Math.max(margin, Math.min(left, winWidth - margin - boxWidth));
+  top = Math.max(margin, Math.min(top, winHeight - margin - boxHeight));
+  return { left: Math.round(left), top: Math.round(top) };
+}
+
+/** The size a crest has at full resolution: the picture's own pixels, or LOGO.vector for vector art. Null while unknown. */
+export function naturalSize(hit, vector = LOGO.vector) {
+  if (hit.svg) {
+    const vb = hit.svg.viewBox?.baseVal;
+    const ratio = vb && vb.width > 0 && vb.height > 0 ? vb.height / vb.width : 1;
+    return { width: vector, height: Math.round(vector * ratio), vector: true };
+  }
+  const src = hit.img.currentSrc || hit.img.getAttribute('src') || '';
+  const w = hit.img.naturalWidth, h = hit.img.naturalHeight;
+  if (/^data:image\/svg\+xml/i.test(src) || /\.svg(?:[?#].*)?$/i.test(src)) {
+    const ratio = w > 0 && h > 0 ? h / w : 1;
+    return { width: vector, height: Math.round(vector * ratio), vector: true };
+  }
+  return w > 0 && h > 0 ? { width: w, height: h, vector: false } : null;
+}
+
+/**
+ * Installs the preview on a document. `enabled()` is read on each hover (the panel's switch). Returns {hide, uninstall, state()} for
+ * tests. Works with any DOM that has the standard events and elements (the game's page, or the tests' small fake).
+ */
+export function installLogoPreview({ doc, win, enabled = () => true, knownLogo = () => false, timing = LOGO } = {}) {
+  let root = null, current = null, pending = null, watch = null, frame = null;
+  const pointer = { x: 0, y: 0 };
+  const listeners = [];
+  const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); listeners.push([target, type, fn, opts]); };
+  const box = () => {
+    if (root?.isConnected) return root;
+    root = doc.createElement('div');
+    root.id = 'wlfm-logo';
+    root.setAttribute('aria-hidden', 'true');
+    root.style.cssText = `position:fixed;left:0;top:0;z-index:2147483646;pointer-events:none;display:none;padding:${timing.pad}px;`
+      + 'background:#0b0e12e8;border:1px solid #333c49;border-radius:10px;box-shadow:0 8px 32px #000a;box-sizing:content-box;'
+      + 'user-select:none;contain:layout paint';
+    doc.body.appendChild(root);
+    return root;
+  };
+  const clearPending = () => { if (pending) { win.clearTimeout(pending.timer); pending = null; } };
+  const hide = () => {
+    clearPending();
+    if (watch !== null) { win.clearInterval(watch); watch = null; }
+    if (frame !== null) { win.cancelAnimationFrame?.(frame); frame = null; }
+    if (current) {
+      current = null;
+      if (root) { root.style.display = 'none'; root.replaceChildren(); }
+    }
+  };
+  const inside = (el) => {
+    if (!el?.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && pointer.x >= r.left - 1 && pointer.x <= r.right + 1 && pointer.y >= r.top - 1 && pointer.y <= r.bottom + 1;
+  };
+  const place = () => {
+    frame = null;
+    if (!current?.size) return;
+    const outer = { w: current.size.width + 2 * timing.pad + 2, h: current.size.height + 2 * timing.pad + 2 };
+    const at = placeBeside(pointer.x, pointer.y, outer.w, outer.h, win.innerWidth, win.innerHeight, timing);
+    root.style.left = `${at.left}px`;
+    root.style.top = `${at.top}px`;
+  };
+  const schedulePlace = () => { if (frame === null) frame = win.requestAnimationFrame ? win.requestAnimationFrame(place) : (place(), null); };
+  const sizeTo = (natural) => {
+    if (!current || !natural) return;
+    current.size = fitSize(natural.width, natural.height, win.innerWidth, win.innerHeight, timing);
+    const shown = current.shown;
+    shown.setAttribute('width', String(current.size.width));
+    shown.setAttribute('height', String(current.size.height));
+    shown.style.width = `${current.size.width}px`;
+    shown.style.height = `${current.size.height}px`;
+    root.style.display = 'block';
+    place();
+  };
+  const show = (hit) => {
+    pending = null;
+    if (!enabled() || !inside(hit.anchor)) return;
+    const el = box();
+    let shown;
+    if (hit.svg) {
+      shown = hit.svg.cloneNode(true);
+      // Its colours come from the game's style sheet by class; written onto the copy so it looks the same anywhere on the page.
+      try {
+        const from = [hit.svg, ...hit.svg.querySelectorAll('*')], to = [shown, ...shown.querySelectorAll('*')];
+        from.forEach((node, i) => {
+          const cs = win.getComputedStyle(node);
+          if (cs.fill) to[i].style.fill = cs.fill;
+          if (cs.stroke && cs.stroke !== 'none') to[i].style.stroke = cs.stroke;
+        });
+      } catch { /* keep the classes' colours */ }
+      shown.removeAttribute('class');
+      shown.setAttribute('aria-hidden', 'true');
+      shown.style.display = 'block';
+    } else {
+      shown = doc.createElement('img');
+      shown.alt = '';
+      shown.draggable = false;
+      shown.decoding = 'async';
+      shown.style.display = 'block';
+      shown.style.objectFit = 'contain';
+      shown.src = hit.img.currentSrc || hit.img.src;
+    }
+    el.replaceChildren(shown);
+    current = { anchor: hit.anchor, shown, size: null };
+    const known = naturalSize(hit, timing.vector);
+    if (known) sizeTo(known);
+    else {
+      const mine = current;
+      shown.addEventListener('load', () => { if (current === mine) sizeTo(naturalSize({ img: shown }, timing.vector)); }, { once: true });
+      shown.addEventListener('error', () => { if (current === mine) hide(); }, { once: true });
+    }
+    // While shown, one cheap check of this one crest: still on the page, still under the mouse, switch still on.
+    watch = win.setInterval(() => { if (!current || !inside(current.anchor) || !enabled()) hide(); }, 150);
+  };
+  const over = (e) => {
+    const hit = crestAt(e.target, knownLogo);
+    if (!hit) return;
+    if ((current && current.anchor === hit.anchor) || (pending && pending.hit.anchor === hit.anchor)) return;
+    if (!enabled()) return;
+    hide();
+    pointer.x = e.clientX; pointer.y = e.clientY;
+    pending = { hit, timer: win.setTimeout(() => show(hit), timing.delay) };
+  };
+  const out = (e) => {
+    const anchor = current?.anchor ?? pending?.hit.anchor;
+    if (!anchor) return;
+    const to = e.relatedTarget;
+    if (to && typeof anchor.contains === 'function' && anchor.contains(to)) return;
+    hide();
+  };
+  const move = (e) => {
+    if (!current && !pending) return;
+    pointer.x = e.clientX; pointer.y = e.clientY;
+    if (current) schedulePlace();
+  };
+  const opts = { capture: true, passive: true };
+  on(doc, 'pointerover', over, opts);
+  on(doc, 'pointerout', out, opts);
+  on(doc, 'pointermove', move, opts);
+  on(doc, 'pointerdown', hide, opts);
+  on(doc, 'keydown', (e) => { if (e.key === 'Escape') hide(); }, opts);
+  on(doc, 'visibilitychange', hide, opts);
+  on(win, 'blur', hide, opts);
+  return {
+    hide,
+    uninstall: () => { hide(); for (const [t, type, fn, o] of listeners) t.removeEventListener(type, fn, o); root?.remove(); },
+    state: () => ({ shown: !!current, pending: !!pending, anchor: current?.anchor ?? null, size: current?.size ?? null, root, watching: watch !== null }),
+  };
+}
+
+/** A lookup of the logos clubs carry in the career (team.logo), rebuilt when the club list changes or is older than maxAge ms. */
+export function careerLogos(storeOf, now = () => Date.now(), maxAge = 5000) {
+  let teams = null, length = -1, at = 0, set = new Set();
+  return (src) => {
+    const t = storeOf()?.state?.teams;
+    if (!Array.isArray(t)) return false;
+    if (t !== teams || t.length !== length || now() - at > maxAge) { // a logo changed in the editor shows up within maxAge
+      teams = t; length = t.length; at = now();
+      set = new Set(t.map(c => c?.logo).filter(l => typeof l === 'string' && l.startsWith('data:image/')));
+    }
+    return set.has(src);
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -562,15 +915,19 @@ function mountPanel(config) {
     root.append(saveRow('Curse last name', 'curseLastName'), saveRow('Bless last name', 'blessLastName'),
       saveRow('Bless aggression', 'blessAggression'), saveRow('Curse aggression', 'curseAggression'),
       h('div', { class: 'muted' }, 'Aggression 1-99: high means harder tackling, and more fouls and cards.'));
-    root.append(h('label', { class: 'row', for: 'wlfm-s-preMatchBless' },
-      h('input', { id: 'wlfm-s-preMatchBless', type: 'checkbox', style: 'width:auto;flex:none', checked: names.preMatchBless, onchange: e => {
-        const r = saveSetting(storage, 'preMatchBless', !!e.target.checked, config);
-        if (r.ok) { names = r.settings; ui.settingsMsg = names.preMatchBless ? 'Your squad will be blessed before each match.' : 'Pre-match bless is off.'; }
+    const switchRow = (key, label, note, onText, offText) => h('label', { class: 'row', for: `wlfm-s-${key}` },
+      h('input', { id: `wlfm-s-${key}`, type: 'checkbox', style: 'width:auto;flex:none', checked: names[key], onchange: e => {
+        const r = saveSetting(storage, key, !!e.target.checked, config);
+        if (r.ok) { names = r.settings; ui.settingsMsg = names[key] ? onText : offText; }
         else ui.settingsMsg = r.error;
         render();
       } }),
-      h('span', {}, 'Bless my squad before each match'),
-      h('span', { class: 'muted' }, '(stats only, no renaming)')));
+      h('span', {}, label),
+      note ? h('span', { class: 'muted' }, note) : null);
+    root.append(
+      switchRow('preMatchBless', 'Bless my squad before each match', '(stats only, no renaming)', 'Your squad will be blessed before each match.', 'Pre-match bless is off.'),
+      switchRow('logoPreview', 'Show club logos full size on mouse over', '', 'Club logos show full size when you point at them.', 'Logo preview is off.'),
+      switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'));
     root.append(h('div', { class: 'row' }, h('button', { onclick: () => {
       names = resetSettings(storage, config); curseName = names.curseLastName; blessName = names.blessLastName; ui.settingsMsg = 'Back to the defaults from the settings file.'; render();
     } }, 'Reset to defaults'), h('span', { class: 'muted' }, ui.settingsMsg)));
@@ -589,9 +946,17 @@ function mountPanel(config) {
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalThis.__WLF_MOD_TEST__ && !globalThis.__wlfModPanel) {
   globalThis.__wlfModPanel = true;
-  // The pre-match bless is registered at once (not when the panel opens): the game calls it before each match.
-  installPreMatch(globalThis, BUILT_IN_CONFIG, (() => { try { return window.localStorage; } catch { return null; } })());
-  const start = () => mountPanel(BUILT_IN_CONFIG);
+  const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+  // The pre-match bless and the after-match inbox step are registered at once (not when the panel opens): the game calls them.
+  installPreMatch(globalThis, BUILT_IN_CONFIG, storage);
+  installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
+  const start = () => {
+    mountPanel(BUILT_IN_CONFIG);
+    try {
+      installLogoPreview({ doc: document, win: window, enabled: () => loadSettings(storage, BUILT_IN_CONFIG).logoPreview,
+        knownLogo: careerLogos(() => globalThis.__wlfModStore) });
+    } catch (e) { console.warn('[wlf-mod] logo preview', e); }
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
 }

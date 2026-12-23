@@ -45,6 +45,23 @@ test('settings file: created with the defaults and a note per value; notes ignor
   assert.throws(() => readSettings(f), /unknown setting/);
 });
 
+test('settings file from 1.0 (no logoPreview / inboxAfterMatch): still read, both on; a game installed by 1.0 counts as changed, so it is updated', () => {
+  const dir = tmp(), f = path.join(dir, 'settings.json');
+  const old = { ...defaultSettings(), logoPreview: undefined, inboxAfterMatch: undefined };
+  fs.writeFileSync(f, settingsText(JSON.parse(JSON.stringify(old)))); // undefined keys drop out, as in a 1.0 file
+  assert.ok(!/logoPreview|inboxAfterMatch/.test(fs.readFileSync(f, 'utf8')));
+  const read = readSettings(f);
+  assert.equal(read.logoPreview, true);
+  assert.equal(read.inboxAfterMatch, true);
+  assert.deepEqual(read, defaultSettings());
+  fs.writeFileSync(f, settingsText({ ...JSON.parse(JSON.stringify(old)), inboxAfterMatch: false }));
+  assert.equal(readSettings(f).inboxAfterMatch, false);
+  assert.equal(readSettings(f).logoPreview, true);
+  // The config a 1.0 install built into the game has neither key: not the same as today's settings, so install/launch re-apply.
+  assert.equal(P.sameConfig(JSON.parse(JSON.stringify(old)), defaultSettings()), false);
+  assert.equal(P.sameConfig(defaultSettings(), readSettings(path.join(dir, 'fresh.json'))), true);
+});
+
 test('plain-English messages for the usual refusals', () => {
   assert.match(plain(new P.Refusal('the game appears to be running (pid 1: x)')), /^World League Football is running\. Close the game/);
   assert.match(plain(new P.Refusal("the game's code is not what the mod expects (main.js):\n  - pre-match hook anchor: expected exactly 1")), /changed in a way the mod doesn't recognise/);

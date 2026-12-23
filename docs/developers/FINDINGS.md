@@ -399,6 +399,7 @@ The same goes for 1 when cursing. Two open choices, kept as settings, are listed
 | 2 | same file | `static liveEdit(a){` | insert `static{globalThis.__wlfModStore=this}` before it | lets the panel reach the game store |
 | 3 | `dist/index.html` | `<script type="module" crossorigin src="/assets/index-` (the line) | add `<script type="module" src="/assets/wlf-mod.js"></script>` after it | loads the panel |
 | 4 | new `dist/assets/wlf-mod.js` | — | the panel (7.6) | curse, bless, team curse, team bless, ca-ching |
+| 5 | `dist/assets/main-<hash>.js` | `static adoptLiveResult(a,t,o){` | wrapper (section 10, added in 1.1.0) | inbox marked read after a match |
 
 The patcher also requires `static nextUserMatch(`, `case"club.squad":` and `case"club.cash":` to be present, and checks that
 `kind:"player.set"` and `"lastName"` still appear in `WorldEditor-<hash>.js`. If any check fails, it stops and changes nothing.
@@ -503,3 +504,98 @@ Same isolation as before. All careers share one save store, so isolate at the Pr
 - Wages aren't changed by curse/bless. Team curse on your own club leaves you paying full wages for rating-1 players.
 - The game's names (`prepareNextMatchParts`, `liveEdit`, action kinds) may change in a future update. `apply` then stops rather than
   guessing.
+
+---
+
+## 9. Club crests: every way the game draws one, and the largest it keeps (added for 1.1.0)
+
+Read from game version 1.4.0-6. Names are minified and change between builds; the strings the patcher checks are in
+`src/patcher.mjs` (`MAIN_CHECKS`, "club crest box" and "club crest badge").
+
+**The shared crest component** (exported from the main script, imported by about 30 screen chunks) draws
+`div.wlf-crestbox.wlf-crest` with `title` = the club's name, `role="img"` and a CSS size `--crest` from 24 to 80 px. Inside it is
+either:
+
+- an `<img loading="lazy">` with the source below, at the on-screen size; or
+- when there is no picture, a generated **badge**: `<svg viewBox="0 0 100 100">` with a shield path starting `M7 25 L94 17`, a
+  coloured `path.wlf-crest__band` (its fill comes from the CSS variable `--crest-band`) and `text.wlf-crest__letters`.
+
+**Where the picture comes from**, in order:
+
+1. `team.logo` from the career: a `data:image/png` or `data:image/webp` URL (up to about 200 KB), or a `wlf://mods/…` / `blob:`
+   URL.
+2. A data mod's logo for the club id: `wlf://mods/<mod>/logos/<file>`.
+3. The game's own shipped logos, `/logos/<id>.webp|png`. The list of them is **empty** in this build and there is no
+   `dist/logos` folder, so this never applies today.
+4. Otherwise the generated badge.
+
+**Other places a crest appears:** a second helper turns the same source (or the badge, as an SVG data URL drawn at 256 with its
+classes removed and fills inlined) into an image URL for the 3D/canvas scenes (kits, office, share images, the match entrance) and
+for the live-match board's `<img>`s (classes `sb-crest`, `wlf-cb-crest`, `wlf-rcb__crest`, plus four unclassed images in the live
+match view). No crest is drawn as a CSS background.
+
+**The largest size the game keeps:**
+
+| Kind of crest | Largest kept | Why |
+|---|---|---|
+| Logo imported with the game's World Editor (saved into `team.logo`) | **512 × 512** | The editor draws the file onto a 512 × 512 canvas (fit inside), saves WebP at quality 0.9 down to 0.48 to stay under 200 KB, and if it still doesn't fit, steps down to 384, 256, 192, then 128. The `club.logo` action itself accepts any PNG/WebP data URL of 200 KB or less, with no pixel check. |
+| Logo in a data mod (`logos/` folder) | **2048 × 2048**, 200 KB | The mod loader's picture limits: sides 16–2048 px, PNG, WebP or JPEG, at most 200 KB. Mods exported from the game's editor contain the 512 versions. |
+| Shipped game logos | none in this build | the list is empty |
+| Generated badge | vector | drawn from the club's colours and letters at any size |
+
+**What the mod does (`src/wlf-mod.js`, "Logo preview"):** one set of passive, capture-phase listeners on the document (pointer
+over/out/move/down, Escape, page hidden, window blur). On hover over a `.wlf-crestbox` or a crest `<img>` (class containing
+"crest", or a source that is a mod logo, a shipped logo, a badge data URL, or a career `team.logo`), after 120 ms it shows a copy:
+a new `<img>` with the **same source** (the original file, not a resized copy) at its natural size, or the badge cloned at 512 px
+with its computed colours copied inline. It's shrunk only to fit the window, positioned beside the cursor and flipped at the edges.
+The preview has `pointer-events: none`, `aria-hidden`, no tab stop, and hides when the crest is removed or moves, the pointer
+leaves, on any click, Escape, page change, or when the switch is turned off. No game screen code is patched.
+
+## 10. Inbox: marking messages read after a match (added for 1.1.0)
+
+**The button:** the Inbox page (office) shows **Mark all read** (`inbox.ui.markAll`) while any message is unread. It calls the
+store's `markAllInboxMessagesRead()`, which sets `read = true` on every message (including ones dated in the future) and saves with
+`saveLightAndNotify()`. The phone's "Mark all as read" uses `markInboxMessagesRead(ids)`, which sets `read = true` on the given
+ids and saves only if something changed. **The mod uses `markInboxMessagesRead(ids)`**, so it can leave decision letters and
+future-dated messages alone. Neither touches anything but the `read` flag.
+
+**What stops Continue while messages are unread:** the pre-walk stop list builds an "Inbox (n)" stop (`stop.inboxFocus`,
+`ui.stopgo.inboxUnread`) from messages that are **unread**, dated today or yesterday, and either still answerable, high priority,
+or of certain kinds. Read messages never count. So marking them read clears this stop.
+
+**What stops Continue even when read (left unread by the mod):** mandatory decisions, recognised by kind and only while
+`resolvedActionId` is unset:
+
+- `PICK_ELEVEN` and `TACTICS_TOUR`, while the game is waiting for the starting eleven;
+- registration letters `REGISTRATION_DUE` / `REGISTRATION_READY` / `REGISTRATION_QUOTA_DUE` / `REGISTRATION_QUOTA_READY` (answer
+  `REGISTRATION_CONFIRM`) and `EURO_REGISTRATION_DUE` / `EURO_REGISTRATION_READY` (answer `EURO_REGISTRATION_CONFIRM`), on the
+  deadline day;
+- `DEAL_PLAYER_REPLY` with `SIGN_CONFIRM`, on the signing day;
+- `LOAN_OPTION_DECISION` (`EXERCISE_LOAN_OPTION` / `DECLINE_LOAN_OPTION`);
+- `CONTRACT_RENEWAL` with id `contract_renewal_final_<season>` (`ACCEPT_RENEWAL`).
+
+The mod also keeps unread any message the game's own `peekPreWalkStop()` names as a mandatory stop. Some mandatory stops are not
+messages (deadline day, a contract offer being negotiated, an office visit); the mod doesn't touch those.
+
+**The hook:** every way a match of yours finishes (watched live, played without the screen, banned, sliced or not, resumed) goes
+through `static adoptLiveResult(a,t,o)`, which returns true only when it took the result of the user's own next unplayed match.
+The patcher wraps it (anchor 5 below); when it returns true, the wrapper calls `globalThis.__wlfModAfterMatch(store, fixtureId)`.
+The game's result is returned unchanged, and an error in the mod is caught and logged.
+
+**After the hook:** the round is still being processed (`slicing`, `notifyMuted`), and more messages arrive. The mod checks every
+400 ms. While processing is on it waits; otherwise it marks every unread message up to today except the decisions above, and stops
+3 s after the last change. It also stops at once if the date changes, another match of yours is pending, a different career is
+loaded, or after an hour. It never runs in a shared career (`sharedClock`). It writes one line:
+
+```
+[wlf-mod] inbox after match <fixture>: <n> marked read[; left for you to answer: KIND, KIND x2]
+```
+
+**Patch:**
+
+| # | File | Anchor (exactly once) | Change |
+|---|---|---|---|
+| 5 | `dist/assets/main-<hash>.js` | `static adoptLiveResult(a,t,o){` | renamed to `__wlfModOrigAdoptLiveResult`; a wrapper calls it, then the mod's after-match step if it returned true |
+
+The patcher also checks that `markInboxMessagesRead`, `markAllInboxMessagesRead`, `peekPreWalkStop`, `slicing`, `sharedClock` and
+the decision kinds above are present. If any is missing, `apply` stops and changes nothing.

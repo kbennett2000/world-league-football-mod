@@ -9,6 +9,8 @@ top up the club's bank account whenever you like.
 
 - **Match-day boost**: on every match day your squad's injuries are healed, bans cleared, and energy and morale filled up.
 - **Pre-match bless**: your first team's ratings go to the top before each match (you can turn this off).
+- **Inbox cleared after each match**: your messages are marked read, so **Continue** works straight away (you can turn this off).
+- **Full-size club logos**: point at any club's logo and it shows full size beside the mouse (you can turn this off).
 - **Bless and curse**: send any player's ratings to the maximum or the minimum, and give them a new last name.
 - **Team bless and team curse**: the same for a whole club at once.
 - **Ca-ching**: your club's money goes to €2,000,000,000.

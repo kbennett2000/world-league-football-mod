@@ -14,6 +14,8 @@ the **panel in the game**, and the **settings file**.
 | Bless aggression | `99` | The aggression a blessed player gets, from 1 to 99. Also used by the pre-match bless. | Panel or file |
 | Curse aggression | `99` | The aggression a cursed player gets, from 1 to 99. | Panel or file |
 | Bless my squad before each match | on | The pre-match bless: your first team is blessed before each of your matches (no renaming). | Panel or file |
+| Show club logos full size on mouse over | on | Point at a club's logo and it is shown full size beside the mouse. | Panel or file |
+| Mark my inbox read after each match | on | After each of your matches, your messages are marked read so **Continue** works straight away. Messages that need your decision stay unread. | Panel or file |
 | Include reputation | on | On: bless sets reputation to 100 and curse sets it to 0. Off: reputation is left as it is. | File only |
 | Ca-ching amount | €2,000,000,000 | What Ca-ching sets your club's money to. 2,000,000,000 is the most the game allows. | File only |
 | Panel hotkey | `Ctrl+Shift+M` | The keys that open and close the panel. | File only |
@@ -28,15 +30,18 @@ Open the panel (**Ctrl+Shift+M**) and scroll to **Settings** at the bottom.
 - To change a last name or an aggression: click in its box, type the new value, then press **Enter** or click somewhere else.
   "Saved." appears when it worked. If the value isn't allowed, a short note says why, and nothing changes.
 - To turn the pre-match bless on or off: tick or untick **Bless my squad before each match**.
+- To turn the full-size logos on or off: tick or untick **Show club logos full size on mouse over**. This works straight away,
+  even while you're pointing at a logo.
+- To turn the inbox marking on or off: tick or untick **Mark my inbox read after each match**.
 - **Reset to defaults** throws away what you changed in the panel and goes back to the values in the settings file.
 
 Changes in the panel work straight away and are remembered when you restart the game. **Once you change any setting in the
-panel, the panel's five settings win over the settings file**, even ones you didn't touch. To make the settings file count again,
+panel, the panel's seven settings win over the settings file**, even ones you didn't touch. To make the settings file count again,
 click **Reset to defaults**.
 
 ## Changing settings in the settings file
 
-The settings file holds all eight settings, each with a short note above it explaining what it does.
+The settings file holds all ten settings, each with a short note above it explaining what it does.
 
 1. Close the game.
 2. Run the mod program and choose **Open settings**. The file opens in your text editor (Notepad on Windows).
@@ -52,6 +57,10 @@ The settings file holds all eight settings, each with a short note above it expl
    ```
    "preMatchBless": false,
    ```
+
+   The full-size logos are `"logoPreview"` and the inbox marking is `"inboxAfterMatch"`, turned off the same way.
+   If your settings file was made by an older version of the mod, these two lines aren't in it yet. That's fine: both start
+   as on. Add a line yourself only if you want one off.
 
 4. Save the file and close the editor.
 5. Put the new settings into the game:

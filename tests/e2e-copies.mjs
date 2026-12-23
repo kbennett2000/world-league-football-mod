@@ -83,6 +83,34 @@ async function brokenFixture(name, from, to) {
   return d;
 }
 
+// After a match: the adoptLiveResult wrapper exactly as it is in the patched main script, on a stand-in store whose inbox actions
+// behave as the game's, with the shipped wlf-mod.js registered the way the page registers it (real timers, default settings).
+async function shippedAfterMatch(panelFile, patchedMain) {
+  globalThis.__WLF_MOD_TEST__ = true;
+  const panel = await import(`${pathToFileURL(panelFile).href}?e2e`);
+  check(panel.BUILT_IN_CONFIG.inboxAfterMatch === true && panel.BUILT_IN_CONFIG.logoPreview === true, 'both new switches are on by default in the shipped panel');
+  const at = patchedMain.indexOf(P.AFTER_MATCH_CODE);
+  check(at >= 0, 'shipped after-match code found in the patched main script');
+  const S = new Function(`return (class S{static state=null;static match=null;static date="2030-03-27";static slicing=!1;static notifyMuted=!1;static sharedClock=!1;static saves=0;
+    static currentDate(){return this.date}static nextUserMatch(){return this.match}static notify(){}static saveLightAndNotify(){this.saves++;this.notify()}
+    static markInboxMessagesRead(a){if(!this.state?.inboxMessages)return;const t=new Set(a);let o=!1;for(const n of this.state.inboxMessages)t.has(n.id)&&!n.read&&(n.read=!0,o=!0);o&&this.saveLightAndNotify()}
+    static peekPreWalkStop(){return}
+    ${P.AFTER_MATCH_CODE}if(!this.state)return!1;const n=this.nextUserMatch();if(!n||n.id!==a||n.played)return!1;n.played=!0;
+      this.state.inboxMessages.unshift({id:"result",kind:"MATCH_REPORT",date:this.date,read:!1},{id:"eleven",kind:"PICK_ELEVEN",date:this.date,read:!1});return!0}})`)();
+  S.state = { userTeamId: 'me', elevenToPick: true, inboxMessages: [{ id: 'old', kind: 'BOARD_NOTE', date: '2030-03-20', read: false }, { id: 'next', kind: 'BOARD_NOTE', date: '2030-03-28', read: false }] };
+  S.match = { id: 'fx', played: false };
+  panel.installAfterMatch(globalThis, panel.BUILT_IN_CONFIG, null);
+  const lines = [], info = console.info;
+  console.info = (...a) => lines.push(a.join(' '));
+  try {
+    check(S.adoptLiveResult('other', {}, !0) === false && S.adoptLiveResult('fx', {}, !0) === true, 'shipped: the game\'s answer is unchanged (false for another match, true for his)');
+    await new Promise(r => setTimeout(r, 4200));
+  } finally { console.info = info; delete globalThis.__wlfModAfterMatch; }
+  const read = Object.fromEntries(S.state.inboxMessages.map(m => [m.id, m.read]));
+  check(read.result && read.old && !read.next && !read.eleven && S.saves === 1, 'shipped: after his match the inbox is marked read through the game\'s action; tomorrow\'s letter and the pick-eleven decision stay unread', JSON.stringify(read));
+  check(lines.length === 1 && lines[0] === '[wlf-mod] inbox after match fx: 2 marked read; left for you to answer: PICK_ELEVEN', 'shipped: one log line', lines.join(' | '));
+}
+
 // The shipped files working together: the hook exactly as it is in the patched main script, on a stand-in for the game's store
 // (same method names; player.set stored the way the game's editor stores it), and the shipped wlf-mod.js with its baked-in config.
 async function shippedPreMatch(panelFile, patchedMain) {
@@ -247,13 +275,19 @@ async function main() {
   let undone = patchedMain.replace(P.STORE_CODE, '');
   for (const [anchor, code] of P.REPLACEMENTS) undone = undone.replace(code(), () => anchor);
   check(patchedMain.length - origMain.length === P.REPLACEMENTS.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length)
-    && undone === origMain, '(2) the main script differs from the original only by the store exposure and the three wrapped functions (prepare, advance, load)');
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure and the four wrapped functions (prepare, advance, load, after match)');
   const idx = asar.extractFile(A.asar, 'dist/index.html').toString('utf8'), idxOrig = asar.extractFile(orig.asar, 'dist/index.html').toString('utf8');
   check(idx.replace(`\n    ${P.PANEL_TAG}`, '') === idxOrig && idx.includes(P.PANEL_TAG), 'index.html differs only by the panel script tag');
   const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
   check(panel.includes(JSON.stringify(P.loadConfig(path.join(P.PROJECT, 'wlf-mod.config.json')))), 'wlf-mod.js carries the settings from wlf-mod.config.json');
   check(patchedMain.includes(P.HOOK_CODE) && P.HOOK_CODE.includes('__wlfModPreMatch') && panel.includes('installPreMatch(globalThis'), 'the shipped hook calls the pre-match bless and the shipped panel registers it');
   await shippedPreMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);
+  check(patchedMain.includes(P.AFTER_MATCH_CODE) && panel.includes('installAfterMatch(globalThis') && panel.includes('installLogoPreview({ doc: document'),
+    'the shipped hook calls the after-match inbox step; the shipped panel registers it and puts the logo preview on the page');
+  await shippedAfterMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);
+  const browser = spawnSync(process.execPath, [path.join(P.PROJECT, 'tests', 'browser-logo.mjs')], { encoding: 'utf8', env: { ...process.env, WLF_MOD_PANEL: path.join(chk, 'wlf-mod.mjs') }, timeout: 120000 });
+  const bLines = `${browser.stdout}`.trim().split('\n');
+  check(browser.status === 0 && /all passed|^SKIP/m.test(browser.stdout), 'the shipped wlf-mod.js in a real browser (tests/browser-logo.mjs): logo preview', bLines.filter(l => /^(PASS|FAIL|SKIP)/.test(l)).length + ' checks, ' + (bLines.find(l => /^FAIL|SKIP/.test(l)) ?? 'all passed'));
   const unchanged = [...P.walkHeader(P.readHeader(orig.asar).json)].map(([p]) => p).filter(p => p !== `dist/assets/${mainName}` && p !== 'dist/index.html');
   const newHdr = P.readHeader(A.asar).json, newMap = new Map([...P.walkHeader(newHdr)]), oldMap = new Map([...P.walkHeader(P.readHeader(orig.asar).json)]);
   const changed = unchanged.filter(p => !newMap.has(p) || newMap.get(p).integrity.hash !== oldMap.get(p).integrity.hash);
@@ -289,6 +323,8 @@ async function main() {
     ['game-b1', P.HOOK_ANCHOR, 'static*prepareNextMatchPartz(){', /expected exactly one script with static\*prepareNextMatchParts/],
     ['game-b2', 'case"club.cash":', 'case"club.money":', /club money action: expected exactly 1/],
     ['game-b3', P.ADVANCE_ANCHOR, 'static*advanceCalendarToParts(a,t=!1){', /calendar advance anchor: expected exactly 1/],
+    ['game-b4', P.AFTER_MATCH_ANCHOR, 'static adoptLiveResults(a,t,o){', /after-match anchor: expected exactly 1/],
+    ['game-b5', 'wlf-crestbox', 'wlf-crestframe', /club crest box: expected exactly 1/],
   ]) {
     const B = await brokenFixture(name, from, to);
     const b0 = await shaPair(B);

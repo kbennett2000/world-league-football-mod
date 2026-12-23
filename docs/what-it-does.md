@@ -2,8 +2,8 @@
 
 [Home](../README.md) · [Next: Installing on Windows →](install-windows.md)
 
-The mod adds two things to World League Football: a **match-day boost** that happens by itself, and a **mod panel** you open
-in the game.
+The mod adds a few things to World League Football: a **match-day boost** and other small helpers that happen by themselves,
+and a **mod panel** you open in the game.
 
 ## The match-day boost (automatic)
 
@@ -29,6 +29,40 @@ go to the top. Nobody is renamed by this.
 - Only your first team is blessed, not your reserve or youth sides.
 - Players you **cursed** yourself are left alone, so a curse isn't undone at the next match.
 - Players who are already blessed are skipped.
+
+You can turn it off in the panel or in the settings file (see [Settings](settings.md)).
+
+## Inbox marked read after each match (automatic, on unless you turn it off)
+
+After one of your matches, the game fills your inbox with new messages, and **Continue** won't move on until you have read
+them. The mod now does that for you: as soon as the game has finished with the results, it marks your messages as read, the
+same as clicking **Mark all read** in your inbox. So you can press **Continue** straight away.
+
+- It only **marks messages read**. It never answers, accepts, turns down or deletes anything. Every message is still in your
+  inbox to read whenever you like.
+- **Messages that need your decision stay unread**, because the game won't let you continue without an answer anyway. These are:
+  picking your starting eleven (and the tactics tour), confirming your squad registration (league or European) on the deadline
+  day, confirming a player signing on signing day, deciding on a loan player's option to buy, and your final contract renewal
+  offer. Answer those yourself as usual.
+- It only happens right after **your own** matches, never at other times, and not in a shared (multiplayer) career.
+- Messages that arrive a moment later from the same match are marked too.
+
+You can turn it off in the panel or in the settings file (see [Settings](settings.md)).
+
+## Full-size club logos (on unless you turn it off)
+
+Club logos in the game are often shown very small, for example in tables and fixture lists. Point the mouse at any club's logo
+and, after a moment, the mod shows it at its **full size** in a small window beside the mouse. Move the mouse away and it
+disappears.
+
+- It works on logos everywhere in the game, including ones that appear when you change screens.
+- It never gets in the way: you can still click whatever is underneath, and it goes away when you click, press **Esc**, or the
+  screen changes.
+- If a logo is too big for the window, it is shrunk just enough to fit. Clubs without a picture get the game's own drawn badge,
+  shown large and sharp.
+- How big a logo can be depends on where it came from. A logo you add with the game's own editor is kept at up to 512 × 512
+  pixels (the game shrinks bigger ones when you add them), so that is the most the mod can show. Logos that come with a data
+  mod can be up to 2048 × 2048.
 
 You can turn it off in the panel or in the settings file (see [Settings](settings.md)).
 
