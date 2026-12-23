@@ -189,6 +189,10 @@ async function main() {
   check(fs.readdirSync(path.join(A.data, 'backups')).length === 1, `(A3) the original files are backed up in ${IS_WIN ? '%LOCALAPPDATA%\\WLF Mod\\backups' : '~/.local/share/wlf-mod/backups'}`);
   check(fs.existsSync(path.join(A.data, 'settings.json')) && JSON.parse(fs.readFileSync(path.join(A.data, 'settings.json'), 'utf8'))._about, '(A3) a settings file with notes was created');
   if (STANDALONE) check(fs.existsSync(copy) && r.out.includes(`"${copy}" %command%`), `(A3) the program copied itself to ${IS_WIN ? '%LOCALAPPDATA%\\WLF Mod' : '~/.local/share/wlf-mod'} and shows the launch option`, r.out.match(/"[^"\n]*" %command%/)?.[0]);
+  if (STANDALONE) {
+    const lf = path.join(A.data, 'steam-launch-option.txt');
+    check(fs.existsSync(lf) && fs.readFileSync(lf, 'utf8').trim() === `"${copy}" %command%` && r.out.includes(lf), '(A3) the same line is saved in steam-launch-option.txt, and the message says where', lf);
+  }
   let v; try { v = await P.verify({ game: G.game, quiet: true }); } catch (e) { v = null; console.log(e.message); }
   check(!!v, '(A3) patch verify passes on the result');
   r = run(A, ['status']);

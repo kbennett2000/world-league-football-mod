@@ -51,6 +51,7 @@ test('plain-English messages for the usual refusals', () => {
   assert.match(plain(new P.Refusal('the archive does not match the exe hash: not an original install.')), /Verify integrity of game files/);
   assert.match(plain(new P.Refusal('revert: the installed files match no backup here')), /no backup of this game version/);
   assert.match(plain(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })), /enough free disk space/);
+  assert.match(plain(new P.Refusal('time limit reached before the install step; the game files were not changed')), /ran out of time/);
   assert.match(plain(new Error('boom')), /^Something went wrong: boom/);
 });
 

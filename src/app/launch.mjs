@@ -101,7 +101,7 @@ export async function launch(cmd) {
     const fix = await runSelf(ctx, ['__repair', '--', ...cmd], { limit: 240000, grace: 60000 }).catch(() => null);
     if (fix && fix.message) ctx.log(`repair check: ${fix.message}`);
     ctx.log(`FAILED after ${Date.now() - t0} ms: ${r.message}`);
-    notify(`${TITLE}: mod not applied`, `${r.player || r.message} The game started without the mod. Details: ${ctx.pl.log}`);
+    notify(`${TITLE}: mod not applied`, `${r.player || plain({ message: r.message })} The game started without the mod. Details: ${ctx.pl.log}`);
   } else ctx.log(`ok after ${Date.now() - t0} ms: ${r.message}`);
   startGame(ctx, cmd);
 }
