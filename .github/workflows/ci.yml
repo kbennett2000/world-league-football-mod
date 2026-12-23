@@ -64,8 +64,10 @@ jobs:
       # Steam found through a fake registry entry and a fake "Program Files (x86)", libraries with spaces in their paths; the game's
       # exe is a runnable recorder, so the launch option starts it exactly as Steam would. Results from exit codes and the log.
       - name: End-to-end, Windows program
+        if: success() || failure()
         run: node tests/e2e-program.mjs
       - id: hashes
+        if: success() || failure()
         shell: bash
         run: echo "windows-exe=$(sha256sum build/win-x64/wlf-mod.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
