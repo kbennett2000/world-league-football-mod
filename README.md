@@ -1,6 +1,6 @@
-# WLF mod
+# World League Football mod
 
-A mod for World League Football (Steam app 5484940, Windows build under Proton). It does two things:
+A mod for World League Football (Steam app 5484940), for Windows 10/11 and Linux including Steam Deck (Proton). It does two things:
 
 - **On every match day of yours** it heals injuries, clears bans, and sets energy and morale to full for your squad. These are the
   same four actions as the game editor's whole-squad buttons. Then it **blesses your first-team squad's stats** (pre-match bless,
@@ -26,60 +26,81 @@ Every change goes through the game's own editor (`liveEdit`), so the game valida
 and saves it with the career. The career gets the game's usual "edited career" mark, and edited careers earn no achievements.
 For how it works and why, see [FINDINGS.md](FINDINGS.md). For testing, see [TESTING.md](TESTING.md).
 
-## Commands
+## For players: download, install, remove
 
-Run these from this folder with the game closed (each command checks, and refuses if the game is running):
+Download the zip for your system (Windows 10/11, or Linux and Steam Deck), unzip it anywhere, and double-click the program
+(`wlf-mod.exe` on Windows, `wlf-mod` on Linux; on Steam Deck, in Desktop Mode). Nothing else needs installing: no Node.js, no
+terminal. A small menu opens:
 
-```
-node tools/patch.mjs status   # original, modded, or inconsistent
-node tools/patch.mjs apply    # back up the original files to ./backup, then install the mod
-node tools/patch.mjs revert   # put the original files back from ./backup (byte-identical)
-node tools/patch.mjs verify   # re-check the installed mod (hashes and every file's integrity)
-npm test                      # the unit tests (no game needed)
-node tests/e2e-copies.mjs     # the full apply/verify/revert proof on copies (originals from ./backup; needs ~3 GB free in ./.work)
-node tools/patch.mjs repair   # only after an interrupted install: puts the originals back if the archive and exe don't match
-node tests/e2e-launch.mjs     # the launch wrapper's proof on copies, with a fake game (needs ~3 GB free in ./.work)
-```
+- **Install the mod**: finds World League Football in your Steam libraries by itself (Windows: Steam's registry entries and the
+  default Steam folder; Linux: `~/.steam/steam`, `~/.local/share/Steam`, Flatpak and Snap Steam), or asks for the game's folder if it
+  can't. The two game files the mod changes are backed up first. Takes about a minute.
+- **Remove the mod**: puts the original game files back, byte for byte.
+- **Check status**: whether the mod is installed, the game version, where the backup is, and whether your settings are in the game.
+- **Open settings**: opens the settings file (below) in your text editor.
 
-- **After a game update:** the launch wrapper below does this by itself. Without it, Steam replaces the two files and the game runs
-  without the mod until you run `apply` again: it backs up the new
-  originals to their own folder in `./backup` (named by version and archive hash, so earlier backups are kept), then installs. If
-  the update changed something the mod relies on, `apply` stops and names what's missing, without changing anything.
-  `tests/e2e-copies.mjs` uses the backup of the installed build.
-- **Undo:** `node tools/patch.mjs revert`, or in Steam: Properties → Installed Files → **Verify integrity of game files**.
-- Changes already made to a career (renamed players, stats, money) are part of that career. Reverting the mod doesn't undo them.
+It refuses to change anything while the game is running. Messages are plain English; the details go to the log.
 
-## Automatic re-apply after game updates: `tools/wlf-launch.sh`
-
-Set this once as the game's Steam launch option (World League Football → **Properties** → **General** → **Launch Options**):
+**After game updates.** A game update removes the mod. After installing, the menu shows a launch option to paste into Steam
+(right-click World League Football > Properties > General > Launch Options):
 
 ```
-/path/to/wlf-mod/tools/wlf-launch.sh %command%
+"/home/<you>/.local/share/wlf-mod/wlf-mod" %command%            (Linux and Steam Deck)
+"C:\Users\<you>\AppData\Local\WLF Mod\wlf-mod.exe" %command%   (Windows)
 ```
 
-On every launch, before the game starts, it checks the installed game:
+(For Flatpak Steam the program goes to `~/.var/app/com.valvesoftware.Steam/data/wlf-mod/`, where Flatpak Steam can see it.) With it,
+every game start checks the game first (well under a second when the mod is in place). After an update it backs up the new files,
+installs the mod and checks it (about a minute), then starts the game. If the settings file changed, it puts the new settings in.
+**It never stops the game from starting:** on any failure the game files are left as they were, the game starts without the mod, the
+reason goes to the log, and a desktop notification says why. To turn it off, clear the launch option.
 
-- **already modded:** the game starts at once (the check takes about 0.3 s);
-- **a new, unmodded build** (Steam updated the game): it backs up the new originals to their own folder in `./backup`, applies the
-  mod and verifies it, then starts the game. This adds about 20–60 s to that one start, and the game window appears after it. Your
-  current `wlf-mod.config.json` settings are used.
-- **anything goes wrong** (a game update changed something the mod relies on, an error, or the 5-minute limit): the game files are
-  left as they were (unmodded), the game **starts anyway**, the reason goes to the log, and a desktop notification says
-  "World League Football: mod not applied" and why. Run `node tools/patch.mjs apply` by hand to see the full message.
+**Where its files are** (one folder per user, outside the game folder): Windows `%LOCALAPPDATA%\WLF Mod\`, Linux
+`~/.local/share/wlf-mod/`. Inside: `backups/` (the game's original files, one folder per game build), `settings.json`, `wlf-mod.log`,
+and the copy of the program the launch option uses. Backups made by earlier versions (`./backup` in a source checkout) are
+recognised when the program runs from or beside that checkout, and copied into `backups/` before they are used.
 
-It never stops the game from starting, and Steam's game command (`%command%`) is passed through unchanged. It doesn't touch saves,
-game storage or Steam settings. It uses the node named by `NODE=` in `tools/wlf-launch.local` (an absolute path, because Steam often doesn't see nvm). If
-you remove that node version, edit that file (until then you get a notification and the game starts
-unmodded).
+From a terminal the program also takes commands: `wlf-mod install|remove|status|settings [--game DIR] [--yes]`, `wlf-mod help`.
+(The Windows program is a windowed program, so in a Windows terminal these print nothing; use the menu there.)
 
-- **Log:** `wlf-launch.log` in this folder (one or two lines per launch; past 1 MB the older part moves to `wlf-launch.log.old`).
-  `.wlf-launch.lock` beside it stops two launches from applying at once.
-- **Turn it off:** clear the Launch Options box in Steam (or set it to just `%command%`). The game then starts directly, and the mod
-  stays installed until the next game update.
-- **With the test prefix** (TESTING.md), put both in one line:
-  `STEAM_COMPAT_DATA_PATH="$HOME/wlf-test-prefix" /path/to/wlf-mod/tools/wlf-launch.sh %command%`
+It never touches saves or game storage, never starts the game by itself, and never changes Steam settings.
 
-## Settings: `wlf-mod.config.json`
+## For developers
+
+```
+npm install                    # the patcher's one dependency, plus esbuild and postject for building
+npm test                       # unit tests (no game needed)
+npm run build                  # dist/wlf-mod-<version>-windows-x64.zip and -linux-x64.zip (downloads Node.js once into build/cache)
+node tests/check-build.mjs     # checks the built zips and programs
+node tests/e2e-program.mjs     # the built Linux program, end to end, on a synthetic game in fake Steam homes
+npm start                      # the program from source (same as the menu)
+```
+
+How the build works: `src/app/main.mjs` and everything it imports (with the in-game panel's source built in) is bundled into one
+script with esbuild, and injected into the official Node.js binary of each OS as a Node.js single executable application. Every
+Node.js download is checked against nodejs.org's SHA-256 list. Why this way: the program runs on exactly the runtime the tests use,
+nothing third-party is needed at run time, and both programs are built from one machine. The Windows program is marked as a
+windowed program (no console window beside the game) and Node's code signature is removed (it would no longer be valid); it is not
+code-signed, so Windows SmartScreen may warn on first run.
+
+With the real game: `WLF_MOD_E2E_ORIGINALS=<folder with app.asar and the exe> WLF_MOD_E2E_UNPACKED=<app.asar.unpacked>
+node tests/e2e-program.mjs` runs the same end-to-end test on copies of the real game files. `tests/e2e-copies.mjs` (the patcher on
+real copies) and `tests/e2e-launch.mjs` (the source-checkout launch wrapper) need the game folder in `WLF_MOD_GAME_DIR` or in
+`local.json` (`{"gameDir": "..."}`, not in the repository), and skip otherwise.
+
+The developer command line, from a source checkout:
+
+```
+node tools/patch.mjs status|backup|apply|revert|verify|repair [--game DIR] [--backup DIR] [--config FILE]
+```
+
+It uses `./backup` and `wlf-mod.config.json` in the checkout. `tools/wlf-launch.sh` is the older source-checkout launch wrapper
+(`/path/to/wlf-mod/tools/wlf-launch.sh %command%`, with `NODE=` in `tools/wlf-launch.local`); the program's launch option replaces it.
+
+## Settings
+
+The program's `settings.json` (menu > Open settings) has these values, each with a note. In a source checkout,
+`wlf-mod.config.json` has the same values for `tools/patch.mjs`.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -92,8 +113,8 @@ unmodded).
 | `hotkey` | `"Ctrl+Shift+M"` | Opens and closes the panel |
 | `preMatchBless` | `true` | `true`: before each of your matches, bless the stats of every player in your first-team squad (no renaming). `false`: off. Also switchable in the panel. |
 
-The settings are built into the game files when you run `apply`, so **after editing this file, run `apply` again** (`revert` first if
-the mod is installed: `revert`, then `apply`).
+The settings are built into the game files when the mod is installed, so **after editing the file, choose Install the mod again** (or
+just start the game, if the launch option is set). From a source checkout: `revert`, then `apply`.
 
 **The default last names, bless and curse aggression, and pre-match bless can also be changed in the game:** open the panel →
 **Settings**:
@@ -140,11 +161,14 @@ pressing the button.
 ## Files
 
 ```
-wlf-mod.config.json   settings (above)
-src/wlf-mod.js        the panel (copied into the game as dist/assets/wlf-mod.js with the settings filled in)
-tools/patch.mjs       status | backup | apply | revert | verify | repair
-tools/wlf-launch.sh   the Steam launch wrapper (above); tools/wlf-auto.mjs is its check-and-apply step
-wlf-launch.log        what the launch wrapper did, per launch
-tests/                unit tests and the end-to-end proof on copies
-backup/<version>-<hash>/   the original app.asar and exe, with manifest.json (SHA-256 of each). Keep this folder.
+src/wlf-mod.js          the in-game panel (copied into the game as dist/assets/wlf-mod.js with the settings filled in)
+src/patcher.mjs         the patcher: checks, backup, apply, verify, revert, repair
+src/app/                the program players run: menu, Steam detection, settings, notifications, launch-option mode
+tools/build.mjs         builds the downloadable zips
+tools/patch.mjs         developer command line
+tools/wlf-launch.sh     older source-checkout launch wrapper (tools/wlf-auto.mjs is its check-and-apply step)
+tests/                  unit tests, the synthetic game (tests/fixtures), end-to-end tests
+wlf-mod.config.json     settings for tools/patch.mjs
 ```
+
+Never in the repository: game files, backups, anything extracted from the game, logs, `local.json`.

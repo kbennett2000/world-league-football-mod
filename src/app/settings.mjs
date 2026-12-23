@@ -1,0 +1,43 @@
+// The settings file (settings.json in the program's folder). Its values become the in-game panel's defaults when the mod is
+// installed; the panel itself (Ctrl+Shift+M in the game) can change them at any time, and those changes win.
+import fs from 'node:fs';
+import { loadConfig, panelSource } from '../patcher.mjs';
+
+const NOTES = {
+  _about: 'Settings for the World League Football mod. Edit a value, save this file, then choose "Install the mod" in the mod\'s menu '
+    + '(or just start the game, if you set up the Steam launch option) to put them into the game. Settings you change in the game\'s '
+    + 'mod panel (Ctrl+Shift+M) apply at once and take priority over this file. Lines starting with "_" are notes.',
+  _curseLastName: 'Last name that Curse and Team curse give players (1-40 characters, at least one letter).',
+  _blessLastName: 'Last name that Bless and Team bless give players.',
+  _blessAggression: 'Aggression set by Bless, Team bless and the pre-match bless: a whole number 1-99. High means harder tackling, more fouls and cards.',
+  _curseAggression: 'Aggression set by Curse and Team curse: a whole number 1-99.',
+  _includeReputation: 'true: Bless sets reputation to 100 and Curse to 0. false: reputation is left alone.',
+  _cachingTarget: 'What Ca-ching sets your club\'s money to (1 to 2000000000).',
+  _hotkey: 'Keys that open and close the mod panel in the game, like Ctrl+Shift+M.',
+  _preMatchBless: 'true: before each of your matches, bless every player in your first-team squad (no renaming). false: off.',
+};
+
+/** The defaults: the settings built into the panel's source. */
+export function defaultSettings() {
+  const m = panelSource().match(/\/\*WLF_MOD_CONFIG_START\*\/([\s\S]*?)\/\*WLF_MOD_CONFIG_END\*\//);
+  return JSON.parse(m[1]);
+}
+
+/** Settings with a note before each value, as written to the file. */
+export function settingsText(values) {
+  const out = { _about: NOTES._about };
+  for (const [k, v] of Object.entries(values)) { if (NOTES[`_${k}`]) out[`_${k}`] = NOTES[`_${k}`]; out[k] = v; }
+  return JSON.stringify(out, null, 2) + '\n';
+}
+
+/** Creates the settings file with the defaults if there is none. Returns its path. */
+export function ensureSettings(file) {
+  if (!fs.existsSync(file)) { fs.mkdirSync(file.replace(/[\\/][^\\/]*$/, ''), { recursive: true }); fs.writeFileSync(file, settingsText(defaultSettings())); }
+  return file;
+}
+
+/** The settings from the file, checked (throws a Refusal with a plain message when a value is wrong). */
+export function readSettings(file) {
+  ensureSettings(file);
+  return loadConfig(file);
+}

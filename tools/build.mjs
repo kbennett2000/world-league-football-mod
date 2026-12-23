@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// Builds the downloadable program for each OS, from the same code:
+//   dist/wlf-mod-<version>-windows-x64.zip   (WLF Mod/wlf-mod.exe + README.txt)
+//   dist/wlf-mod-<version>-linux-x64.zip     (wlf-mod/wlf-mod + README.txt; Linux desktops and Steam Deck)
+//
+//   npm run build            (needs internet the first time: the official Node.js binaries are downloaded once into build/cache)
+//
+// How: the app (src/app/main.mjs and everything it imports, with the in-game panel's source built in) is bundled into one script
+// with esbuild, then turned into a Node.js "single executable application": the script is injected into the official Node.js
+// binary of each OS (postject). The players need nothing else installed. Every Node.js download is checked against the SHA-256
+// list published by nodejs.org. The Windows program is marked as a windowed (GUI) program, so no console window stays open
+// beside the game, and Node's own code signature is removed (injecting the app would invalidate it anyway).
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BUILD = path.join(ROOT, 'build'), CACHE = path.join(BUILD, 'cache'), DIST = path.join(ROOT, 'dist');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const NODE_VERSION = process.versions.node; // the blob must come from the same Node.js version as the binaries it goes into
+const SEA_FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
+const log = (...a) => console.log(...a);
+const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+
+const TARGETS = {
+  'linux-x64': { archive: `node-v${NODE_VERSION}-linux-x64.tar.xz`, member: `node-v${NODE_VERSION}-linux-x64/bin/node`, exe: 'wlf-mod', folder: 'wlf-mod', zip: 'linux-x64' },
+  'win-x64': { archive: `node-v${NODE_VERSION}-win-x64.zip`, member: `node-v${NODE_VERSION}-win-x64/node.exe`, exe: 'wlf-mod.exe', folder: 'WLF Mod', zip: 'windows-x64' },
+};
+
+async function download(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`download failed: ${url} (${r.status})`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+/** The official Node.js binary for a target, downloaded once and checked against nodejs.org's SHASUMS256.txt. */
+async function nodeBinary(t) {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const base = `https://nodejs.org/dist/v${NODE_VERSION}/`;
+  const sumsFile = path.join(CACHE, `SHASUMS256-v${NODE_VERSION}.txt`);
+  if (!fs.existsSync(sumsFile)) fs.writeFileSync(sumsFile, await download(`${base}SHASUMS256.txt`));
+  const want = fs.readFileSync(sumsFile, 'utf8').split('\n').map(l => l.trim().split(/\s+/)).find(([, f]) => f === t.archive)?.[0];
+  if (!want) throw new Error(`${t.archive} is not in SHASUMS256.txt`);
+  const file = path.join(CACHE, t.archive);
+  if (!fs.existsSync(file) || sha256(fs.readFileSync(file)) !== want) {
+    log(`downloading ${t.archive}`);
+    const buf = await download(base + t.archive);
+    if (sha256(buf) !== want) throw new Error(`${t.archive}: SHA-256 does not match nodejs.org's list`);
+    fs.writeFileSync(file, buf);
+  }
+  const out = path.join(CACHE, `${t.archive}.bin`);
+  if (!fs.existsSync(out)) {
+    const dir = path.join(CACHE, `x-${t.archive}`);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
+    if (t.archive.endsWith('.zip')) execFileSync('unzip', ['-q', file, t.member, '-d', dir]);
+    else execFileSync('tar', ['-xJf', file, '-C', dir, t.member]);
+    fs.renameSync(path.join(dir, t.member), out);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  log(`node ${NODE_VERSION} for ${t.zip}: ${t.archive} (SHA-256 checked)`);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Windows executable tweaks (PE format)
+
+function peOffsets(buf) {
+  const pe = buf.readUInt32LE(0x3c);
+  if (buf.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a PE file');
+  const opt = pe + 24;
+  const magic = buf.readUInt16LE(opt);
+  const dataDir = opt + (magic === 0x20b ? 112 : 96);
+  return { subsystem: opt + 68, security: dataDir + 4 * 8 };
+}
+/** Removes the Authenticode signature (the certificate table at the end of the file). */
+export function stripSignature(buf) {
+  const { security } = peOffsets(buf);
+  const at = buf.readUInt32LE(security), size = buf.readUInt32LE(security + 4);
+  if (!at || !size) return buf;
+  if (at + size !== buf.length && at + size + 8 < buf.length) throw new Error('certificate table is not at the end of the file');
+  const out = Buffer.from(buf.subarray(0, at));
+  out.writeUInt32LE(0, security); out.writeUInt32LE(0, security + 4);
+  return out;
+}
+/** 2 = Windows GUI (no console window), 3 = console. */
+export function setSubsystem(buf, value) { const { subsystem } = peOffsets(buf); buf.writeUInt16LE(value, subsystem); return buf; }
+export function peInfo(buf) { const o = peOffsets(buf); return { subsystem: buf.readUInt16LE(o.subsystem), signature: buf.readUInt32LE(o.security + 4) }; }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Zip (deflate), with Unix permissions so the Linux program stays executable
+
+function zipFiles(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  const time = new Date(2026, 0, 1), dosTime = (time.getHours() << 11) | (time.getMinutes() << 5), dosDate = ((time.getFullYear() - 1980) << 9) | ((time.getMonth() + 1) << 5) | time.getDate();
+  for (const e of entries) {
+    const name = Buffer.from(e.name, 'utf8');
+    const data = zlib.deflateRawSync(e.data, { level: 9 });
+    const crc = zlib.crc32(e.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12); local.writeUInt32LE(crc >>> 0, 14);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(e.data.length, 22); local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
+    locals.push(local, name, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE((3 << 8) | 20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10); central.writeUInt16LE(dosTime, 12); central.writeUInt16LE(dosDate, 14); central.writeUInt32LE(crc >>> 0, 16);
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(e.data.length, 24); central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(((0o100000 | e.mode) << 16) >>> 0, 38); central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+
+function readme(os) {
+  const win = os === 'windows-x64';
+  const exe = win ? 'wlf-mod.exe' : 'wlf-mod';
+  return [
+    `World League Football mod ${pkg.version} (${win ? 'Windows 10/11' : 'Linux and Steam Deck'})`,
+    '',
+    'INSTALL',
+    `1. Close World League Football.`,
+    `2. Double-click ${exe}${win ? '' : ' (on Steam Deck: in Desktop Mode)'}. A small menu opens.${win ? ' If Windows SmartScreen warns about an unknown program, choose "More info", then "Run anyway".' : ' If nothing happens, right-click it, open Properties, and allow it to run as a program (or run it from a terminal).'}`,
+    '3. Choose "Install the mod". The game is found in your Steam libraries (or you are asked for its folder).',
+    '   The two game files the mod changes are backed up first.',
+    '4. Start the game from Steam. Open the mod panel in the game with Ctrl+Shift+M.',
+    '',
+    'AFTER GAME UPDATES',
+    'A game update removes the mod. To have it put back by itself, set the launch option the program shows after installing',
+    '(Steam: right-click World League Football > Properties > General > Launch Options). It looks like:',
+    `    "${win ? 'C:\\Users\\<you>\\AppData\\Local\\WLF Mod\\wlf-mod.exe' : '/home/<you>/.local/share/wlf-mod/wlf-mod'}" %command%`,
+    'With it, each game start checks the game first (well under a second). After an update it reinstalls the mod (about a minute),',
+    'then starts the game. If that ever fails, the game still starts, without the mod, and a notification says why.',
+    '',
+    'SETTINGS',
+    'Menu > "Open settings" opens the settings file (names given by Curse and Bless, aggression, reputation, pre-match bless...).',
+    'After saving it, choose "Install the mod" again (or just start the game, if the launch option is set).',
+    'Settings changed in the game\'s mod panel apply at once.',
+    '',
+    'REMOVE',
+    'Menu > "Remove the mod" puts the original game files back. Then clear the launch option in Steam, if you set it.',
+    'Or in Steam: Properties > Installed Files > Verify integrity of game files.',
+    '',
+    `FILES: backups, settings and the log are in ${win ? '%LOCALAPPDATA%\\WLF Mod' : '~/.local/share/wlf-mod'}.`,
+    'The mod never touches your saves or game storage, never starts the game by itself, and never changes Steam settings.',
+    'Edited careers are marked by the game as edited and earn no achievements.',
+    '',
+  ].join(win ? '\r\n' : '\n');
+}
+
+async function main() {
+  const { build } = require('esbuild');
+  const { inject } = require('postject');
+  fs.rmSync(DIST, { recursive: true, force: true });
+  fs.mkdirSync(DIST, { recursive: true }); fs.mkdirSync(BUILD, { recursive: true });
+  // 1. One script with everything in it.
+  const bundle = path.join(BUILD, 'wlf-mod.cjs');
+  await build({
+    entryPoints: [path.join(ROOT, 'src', 'app', 'main.mjs')], bundle: true, platform: 'node', format: 'cjs', target: `node${NODE_VERSION.split('.')[0]}`,
+    outfile: bundle, external: ['original-fs'], legalComments: 'none', logLevel: 'warning',
+    define: {
+      WLF_PANEL_SOURCE: JSON.stringify(fs.readFileSync(path.join(ROOT, 'src', 'wlf-mod.js'), 'utf8')),
+      WLF_MOD_VERSION: JSON.stringify(pkg.version),
+      'import.meta.url': JSON.stringify('file:///wlf-mod/src/app/main.mjs'),
+    },
+  });
+  log(`bundle: ${path.relative(ROOT, bundle)} (${fs.statSync(bundle).size} bytes)`);
+  // 2. The single-executable blob (portable: no snapshot, no code cache).
+  const blob = path.join(BUILD, 'sea-prep.blob');
+  fs.writeFileSync(path.join(BUILD, 'sea-config.json'), JSON.stringify({ main: bundle, output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }));
+  execFileSync(process.execPath, ['--experimental-sea-config', path.join(BUILD, 'sea-config.json')], { stdio: 'inherit' });
+  const blobBuf = fs.readFileSync(blob);
+  // 3. Each OS.
+  const only = process.argv.slice(2).filter(a => TARGETS[a]);
+  const out = {};
+  for (const [name, t] of Object.entries(TARGETS)) {
+    if (only.length && !only.includes(name)) continue;
+    const dir = path.join(BUILD, name);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    const exe = path.join(dir, t.exe);
+    let bin = fs.readFileSync(await nodeBinary(t));
+    if (name.startsWith('win')) bin = stripSignature(bin);
+    fs.writeFileSync(exe, bin);
+    await inject(exe, 'NODE_SEA_BLOB', blobBuf, { sentinelFuse: SEA_FUSE, ...(name.startsWith('mac') ? { machoSegmentName: 'NODE_SEA' } : {}) });
+    if (name.startsWith('win')) fs.writeFileSync(exe, setSubsystem(fs.readFileSync(exe), 2));
+    fs.chmodSync(exe, 0o755);
+    const exeBuf = fs.readFileSync(exe);
+    const zip = path.join(DIST, `wlf-mod-${pkg.version}-${t.zip}.zip`);
+    fs.writeFileSync(zip, zipFiles([
+      { name: `${t.folder}/${t.exe}`, data: exeBuf, mode: 0o755 },
+      { name: `${t.folder}/README.txt`, data: Buffer.from(readme(t.zip)), mode: 0o644 },
+    ]));
+    out[name] = { exe, zip, exeSha: sha256(exeBuf), zipSha: sha256(fs.readFileSync(zip)) };
+    log(`${t.zip}: ${path.relative(ROOT, exe)} (${(exeBuf.length / 1048576).toFixed(1)} MB), ${path.relative(ROOT, zip)} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB)`);
+  }
+  fs.writeFileSync(path.join(DIST, 'SHA256SUMS.txt'), Object.values(out).map(o => `${o.zipSha}  ${path.basename(o.zip)}`).join('\n') + '\n');
+  log('done: dist/');
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(e => { console.error(e.stack || e); process.exit(1); });
