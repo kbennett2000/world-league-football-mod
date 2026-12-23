@@ -79,7 +79,10 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wlf-mod-chrome-'));
 const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-gpu', '--window-size=1280,800',
   ...(process.env.CI ? ['--no-sandbox'] : []), // CI runners can refuse Chrome's sandbox; the page is our own, served locally
-  'about:blank'], { stdio: 'ignore' });
+  'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+let chromeErr = '', chromeExit = null;
+proc.stderr.on('data', d => { chromeErr = (chromeErr + d).slice(-2000); });
+proc.on('exit', c => { chromeExit = c; });
 let ws, seq = 0;
 const waiting = new Map();
 const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; waiting.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
@@ -93,8 +96,8 @@ const preview = () => js(`(() => { const p = document.getElementById('wlfm-logo'
 
 try {
   let port = null;
-  for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ } }
-  if (!port) throw new Error('Chrome did not start');
+  for (let i = 0; i < 300 && !port && chromeExit === null; i++) { await sleep(100); try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { /* not yet */ } }
+  if (!port) throw new Error(`Chrome did not start (${chromeExit === null ? 'no answer in 30 s' : `exit ${chromeExit}`}): ${chromeErr.trim().split('\n').slice(-6).join(' | ')}`);
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
