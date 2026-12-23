@@ -94,26 +94,42 @@ function zenityUI() {
 // Windows: PowerShell + Windows Forms
 
 const ps = s => `'${String(s).replace(/'/g, "''")}'`;
-function runPs(script) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand', psEncoded(script)],
-    { encoding: 'utf8', windowsHide: true });
-  return { ok: r.status === 0, out: (r.stdout || '').trim(), error: r.error };
+export const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand'];
+/**
+ * Runs a PowerShell script and returns its output. PowerShell is started hidden, so no console window appears beside the dialogs.
+ * Windows applies that "hidden" to the first window the script shows, so every script first shows and closes an invisible window
+ * (PS_HEAD): the dialog after it then shows normally. Dialogs are kept above other windows, so they never open behind the game or
+ * a file browser.
+ */
+export function runPs(script, { timeout } = {}) {
+  const r = spawnSync('powershell.exe', [...PS_ARGS, psEncoded(script)], { encoding: 'utf8', windowsHide: true, ...(timeout ? { timeout } : {}) });
+  return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim(), error: r.error };
 }
-const PS_HEAD = 'Add-Type -AssemblyName System.Windows.Forms\nAdd-Type -AssemblyName System.Drawing\n[System.Windows.Forms.Application]::EnableVisualStyles()\n';
+const PS_HEAD = `Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$first = New-Object System.Windows.Forms.Form
+$first.ShowInTaskbar = $false; $first.Opacity = 0; $first.FormBorderStyle = 'None'; $first.StartPosition = 'Manual'
+$first.Location = New-Object System.Drawing.Point(-32000, -32000); $first.Size = New-Object System.Drawing.Size(1, 1)
+$first.Show(); $first.Close(); $first.Dispose()
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true; $owner.ShowInTaskbar = $false
+`;
 
-function powershellUI() {
-  const box = (title, text, buttons, icon) => runPs(`${PS_HEAD}$r = [System.Windows.Forms.MessageBox]::Show(${ps(text)}, ${ps(title)}, '${buttons}', '${icon}')\nWrite-Output $r`).out;
-  return {
-    kind: 'powershell',
-    async menu(title, text, options) {
-      const buttons = options.map((o, i) => `$b = New-Object System.Windows.Forms.Button
+/** The PowerShell scripts behind each dialog (exported for the Windows tests, which run them exactly as the program does). */
+export const psScripts = {
+  box: (title, text, buttons, icon) => `${PS_HEAD}$r = [System.Windows.Forms.MessageBox]::Show($owner, ${ps(text)}, ${ps(title)}, '${buttons}', '${icon}')
+Write-Output $r`,
+  menu: (title, text, options) => {
+    const buttons = options.map((o, i) => `$b = New-Object System.Windows.Forms.Button
 $b.Text = ${ps(o)}; $b.Width = 300; $b.Height = 36; $b.Margin = New-Object System.Windows.Forms.Padding(6)
 $b.Add_Click({ $script:choice = ${i + 1}; $f.Close() })
 $p.Controls.Add($b)`).join('\n');
-      const r = runPs(`${PS_HEAD}$script:choice = 0
+    return `${PS_HEAD}$script:choice = 0
 $f = New-Object System.Windows.Forms.Form
-$f.Text = ${ps(title)}; $f.StartPosition = 'CenterScreen'; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
+$f.Text = ${ps(title)}; $f.StartPosition = 'CenterScreen'; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.TopMost = $true
 $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.Padding = New-Object System.Windows.Forms.Padding(10)
+$f.Add_Shown({ $f.Activate() })
 $p = New-Object System.Windows.Forms.FlowLayoutPanel
 $p.FlowDirection = 'TopDown'; $p.AutoSize = $true; $p.AutoSizeMode = 'GrowAndShrink'
 $l = New-Object System.Windows.Forms.Label
@@ -122,31 +138,42 @@ $p.Controls.Add($l)
 ${buttons}
 $f.Controls.Add($p)
 [void]$f.ShowDialog()
-Write-Output $script:choice`);
+Write-Output $script:choice`;
+  },
+  pickFolder: title => `${PS_HEAD}$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = ${ps(title)}
+if ($d.ShowDialog($owner) -eq 'OK') { Write-Output $d.SelectedPath }`,
+  busy: text => `${PS_HEAD}$f = New-Object System.Windows.Forms.Form
+$f.Text = 'World League Football mod'; $f.StartPosition = 'CenterScreen'; $f.Width = 420; $f.Height = 140; $f.FormBorderStyle = 'FixedDialog'; $f.ControlBox = $false; $f.TopMost = $true
+$l = New-Object System.Windows.Forms.Label; $l.Text = ${ps(text)}; $l.Dock = 'Fill'; $l.TextAlign = 'MiddleCenter'
+$f.Controls.Add($l)
+[void]$f.ShowDialog()`,
+};
+
+function powershellUI() {
+  return {
+    kind: 'powershell',
+    async menu(title, text, options) {
+      const r = runPs(psScripts.menu(title, text, options));
       const n = Number(r.out.split(/\r?\n/).pop());
       return r.ok && n >= 1 ? n - 1 : null;
     },
-    async info(title, text) { box(title, text, 'OK', 'Information'); },
-    async error(title, text) { box(title, text, 'OK', 'Warning'); },
-    async confirm(title, text) { return box(title, text, 'OKCancel', 'Question') === 'OK'; },
+    async info(title, text) { runPs(psScripts.box(title, text, 'OK', 'Information')); },
+    async error(title, text) { runPs(psScripts.box(title, text, 'OK', 'Warning')); },
+    async confirm(title, text) { return runPs(psScripts.box(title, text, 'OKCancel', 'Question')).out === 'OK'; },
     async pickFolder(title) {
-      const r = runPs(`${PS_HEAD}$d = New-Object System.Windows.Forms.FolderBrowserDialog\n$d.Description = ${ps(title)}\nif ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }`);
+      const r = runPs(psScripts.pickFolder(title));
       return r.ok && r.out ? r.out : null;
     },
-    busy(text) {
-      return background('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand', psEncoded(`${PS_HEAD}$f = New-Object System.Windows.Forms.Form
-$f.Text = 'World League Football mod'; $f.StartPosition = 'CenterScreen'; $f.Width = 420; $f.Height = 140; $f.FormBorderStyle = 'FixedDialog'; $f.ControlBox = $false
-$l = New-Object System.Windows.Forms.Label; $l.Text = ${ps(text)}; $l.Dock = 'Fill'; $l.TextAlign = 'MiddleCenter'
-$f.Controls.Add($l); [void]$f.ShowDialog()`)]);
-    },
+    busy(text) { return background('powershell.exe', [...PS_ARGS, psEncoded(psScripts.busy(text))], { hide: true }); },
     close() {},
   };
 }
 
 /** A "please wait" window in the background; returns a function that closes it. */
-function background(cmd, args) {
+function background(cmd, args, { hide = false } = {}) {
   try {
-    const c = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], env: helperEnv(), windowsHide: false });
+    const c = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], env: helperEnv(), windowsHide: hide });
     c.on('error', () => {});
     return () => { try { c.stdin.end(); c.kill(); } catch { /* gone */ } };
   } catch { return () => {}; }

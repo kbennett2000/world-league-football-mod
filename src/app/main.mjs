@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import * as P from '../patcher.mjs';
-import { context, statusAction, installAction, removeAction, settingsAction, plain, TITLE, isStandalone } from './actions.mjs';
+import { context, statusAction, installAction, removeAction, settingsAction, plain, TITLE } from './actions.mjs';
 import { launch, worker, repairWorker } from './launch.mjs';
 import { openUI, chooseBackend } from './ui.mjs';
 import { notify, helperEnv } from './notify.mjs';
@@ -22,10 +22,12 @@ const require = createRequire(import.meta.url);
 export const VERSION = typeof WLF_MOD_VERSION === 'string' ? WLF_MOD_VERSION : (() => { try { return require('../../package.json').version; } catch { return 'dev'; } })();
 const COMMANDS = ['install', 'remove', 'status', 'settings', 'menu', 'help', '--help', '-h', 'version', '--version', '__worker', '__repair'];
 
-/** The arguments after the program itself (a single executable repeats its own path as the first argument). */
-export function programArgs(argv = process.argv, standalone = isStandalone()) {
-  if (!standalone) return argv.slice(2);
-  return argv[1] && path.resolve(argv[1]) === path.resolve(process.execPath) ? argv.slice(2) : argv.slice(1);
+/**
+ * The arguments after the program itself. A Node.js single executable always repeats its own path as argv[1] (as it was typed: maybe
+ * relative, or without ".exe"), so the player's arguments start at argv[2] either way.
+ */
+export function programArgs(argv = process.argv) {
+  return argv.slice(2);
 }
 
 const HELP = `World League Football mod ${VERSION}
@@ -62,10 +64,13 @@ async function runAction(ctx, ui, which, opts) {
         : which === 'status' ? await statusAction(ctx, ui)
           : await settingsAction(ctx);
     if (!r.ok && ui.kind === 'plain' && /wasn't found/.test(r.text)) r.text += ' If it is installed, give its folder: --game "<game folder>"';
+    // The outcome, word for word, also goes to the log: the Windows program has no console to show it in when run from a script.
+    ctx.log(`${which}: ${r.ok ? 'done' : 'not done'}: ${r.text.replace(/\s*\n+\s*/g, ' | ')}`);
     if (r.ok) await ui.info(TITLE, r.text); else await ui.error(TITLE, r.text);
     return r.ok ? 0 : 1;
   } catch (e) {
     ctx.log(`${which}: ${e.stack || e.message}`);
+    ctx.log(`${which}: refused: ${plain(e).replace(/\s*\n+\s*/g, ' | ')}`);
     await ui.error(TITLE, `${plain(e)}\n\nDetails are in the log: ${ctx.pl.log}`);
     return e instanceof P.Refusal ? 3 : 1;
   }

@@ -1,0 +1,81 @@
+# Checks every pull request on Linux and on Windows, with synthetic games only: no game files are ever used here.
+#
+# Kept light, because private repositories pay for Actions minutes (Windows minutes count double): it runs on pull requests and by
+# hand, never on pushes to main; a newer push to the same pull request cancels the run before it; changes to the docs alone don't
+# run it.
+name: CI
+
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      windows-exe: ${{ steps.hashes.outputs.windows-exe }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      # Both programs: the Linux one is tested here; the Windows one is only built, to compare with the one the Windows job builds.
+      - run: node tools/build.mjs
+      - run: npm test
+      - run: node tests/check-build.mjs
+      - name: End-to-end, Linux program
+        run: node tests/e2e-program.mjs
+      - name: End-to-end, Linux program, Windows-style game command, results from exit codes and the log only
+        run: node tests/e2e-program.mjs
+        env:
+          WLF_MOD_E2E_RUNNABLE: '1'
+          WLF_MOD_E2E_LOGONLY: '1'
+      - id: hashes
+        run: echo "windows-exe=$(sha256sum build/win-x64/wlf-mod.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      windows-exe: ${{ steps.hashes.outputs.windows-exe }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: node tools/build.mjs win-x64
+      # Includes tests/windows.test.mjs: the menu, message boxes, "please wait" window and notification, run as the program runs them.
+      - run: npm test
+      # Steam found through a fake registry entry and a fake "Program Files (x86)", libraries with spaces in their paths; the game's
+      # exe is a runnable recorder, so the launch option starts it exactly as Steam would. Results from exit codes and the log.
+      - name: End-to-end, Windows program
+        run: node tests/e2e-program.mjs
+      - id: hashes
+        shell: bash
+        run: echo "windows-exe=$(sha256sum build/win-x64/wlf-mod.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  same-windows-program:
+    name: The Windows program built on Linux is the one tested on Windows
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "built on Linux:   ${{ needs.linux.outputs.windows-exe }}"
+          echo "built on Windows: ${{ needs.windows.outputs.windows-exe }}"
+          test -n "${{ needs.linux.outputs.windows-exe }}" && test "${{ needs.linux.outputs.windows-exe }}" = "${{ needs.windows.outputs.windows-exe }}"

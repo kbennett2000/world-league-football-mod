@@ -131,7 +131,7 @@ export function launchOption(ctx, kind) {
       const tmp = `${dest}.new`;
       fs.copyFileSync(here, tmp);
       fs.chmodSync(tmp, 0o755);
-      fs.renameSync(tmp, dest);
+      P.retryBusy(() => fs.renameSync(tmp, dest));
       ctx.log(`copied the program to ${dest} for Steam's launch option`);
     } catch (e) { ctx.log(`could not copy the program to ${dest}: ${e.message}`); if (!fs.existsSync(dest)) return `"${here}" %command%`; }
   }
