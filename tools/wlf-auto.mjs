@@ -19,7 +19,7 @@
 // Test overrides (not used by Steam): WLF_MOD_GAME_DIR, WLF_MOD_BACKUP_DIR, WLF_MOD_CONFIG, WLF_MOD_WORK.
 import fs from 'node:fs';
 import path from 'node:path';
-import * as P from './patch.mjs';
+import * as P from '../src/patcher.mjs';
 
 const t0 = Date.now();
 const game = process.env.WLF_MOD_GAME_DIR || P.DEFAULT_GAME;

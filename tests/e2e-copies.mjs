@@ -189,6 +189,7 @@ async function shippedPreMatch(panelFile, patchedMain) {
 }
 
 async function main() {
+  if (!GAME || !fs.existsSync(P.paths(GAME).asar)) { console.log(`SKIPPED: needs the real game (WLF_MOD_GAME_DIR, or gameDir in local.json); not found: ${GAME || '(not set)'}`); return; }
   fs.rmSync(ROOT, { recursive: true, force: true });
   fs.mkdirSync(ROOT, { recursive: true });
   SRC = await originals();

@@ -1,0 +1,97 @@
+// A synthetic World League Football for tests: no game files at all. It has what the mod relies on and nothing else:
+//   resources/app.asar            package.json, dist/index.html (one module script tag), a main script that contains every anchor
+//                                 and check the patcher looks for (as valid JavaScript), a WorldEditor script, and one unpacked file;
+//   resources/app.asar.unpacked/  the unpacked file (electron/stadiumConvert/), as in the real game;
+//   World League Football.exe     not a real program: Electron's fuse wire and the asar integrity record (the header hash), padded.
+// And fake Steam installs (Linux native, Flatpak, Windows) whose library lists point at it.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import * as asar from '@electron/asar';
+import * as P from '../../src/patcher.mjs';
+
+const ONCE_IN_CLASS = ['static liveOn=!1;', 'static liveScreenHeld=!1;', 'static saveBlocked=!1;', 'static placeholder=!1;', 'static notifyMuted=!1;'];
+
+/** The main script: a class with the anchored methods and flags, and the other checked texts in a comment. */
+export function mainScript({ renameAnchor = null } = {}) {
+  const inClass = new Set([...ONCE_IN_CLASS, P.HOOK_ANCHOR, P.ADVANCE_ANCHOR, P.SETTLE_ANCHOR, P.STORE_ANCHOR, 'static liveEditStatus(){', 'static nextUserMatch(', 'static notify(){', 'static currentDate(']);
+  const rest = P.MAIN_CHECKS.map(([, text]) => text).filter(t => !inClass.has(t));
+  let src = `class Store{${ONCE_IN_CLASS.join('')}static state=null;static date="2030-01-01";
+static currentDate(){return this.date}
+static nextUserMatch(){return null}
+static liveEditStatus(){return{block:null}}
+static notify(){}
+${P.STORE_ANCHOR}return{success:!1,key:"ledit.error.unknown"}}
+${P.HOOK_ANCHOR}return!0}
+${P.ADVANCE_ANCHOR}return a}
+${P.SETTLE_ANCHOR}return!0}
+}
+/* ${rest.join('\n   ')} */
+const moneyCap=2e9,unused=0;
+export{Store};
+`;
+  if (renameAnchor) src = src.split(renameAnchor).join(renameAnchor.replace(/\(/, 'Renamed('));
+  return src;
+}
+
+function exeBytes(headerHash) {
+  const sentinel = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
+  const fuses = Buffer.concat([Buffer.from(sentinel, 'latin1'), Buffer.from([1, 9]), Buffer.from('010011001', 'latin1')]);
+  const integrity = Buffer.from(`[{"file":"resources\\\\app.asar","alg":"SHA256","value":"${headerHash}"}]`, 'latin1');
+  const pad = n => Buffer.from(crypto.createHash('sha256').update(String(n)).digest('hex').repeat(64), 'latin1').subarray(0, 4096).map(b => (b === 0x30 ? 0x2e : b));
+  return Buffer.concat([Buffer.from('MZ fake World League Football executable for tests\n', 'latin1'), pad(1), fuses, pad(2), integrity, pad(3)]);
+}
+
+/** Builds a synthetic game in `dir`. Returns P.paths(dir). */
+export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = null, build = 'a' } = {}) {
+  const src = `${dir}.src`;
+  fs.rmSync(src, { recursive: true, force: true });
+  const w = (rel, text) => { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  w('package.json', JSON.stringify({ name: 'world-league-football', version, main: 'electron/main.cjs' }, null, 2));
+  w('electron/main.cjs', `// synthetic main process (${build})\n`);
+  w('electron/stadiumConvert/convert.cjs', `// synthetic unpacked file (${build})\nmodule.exports = 1;\n`);
+  w('dist/index.html', `<!doctype html>\n<html>\n  <head>\n    <script type="module" crossorigin src="/assets/index-T3stInd${build}.js"></script>\n  </head>\n  <body></body>\n</html>\n`);
+  w(`dist/assets/index-T3stInd${build}.js`, `import'./main-T3stMain.js';\n// ${build}\n`);
+  w('dist/assets/main-T3stMain.js', mainScript({ renameAnchor }) + `// build ${build}\n`);
+  w(`dist/assets/WorldEditor-T3stEd${build}.js`, 'export const kinds=[{kind:"player.set"}];\n');
+  const d = P.paths(dir);
+  fs.mkdirSync(path.dirname(d.asar), { recursive: true });
+  fs.rmSync(d.unpacked, { recursive: true, force: true });
+  await asar.createPackageWithOptions(src, d.asar, { unpackDir: 'electron/stadiumConvert' });
+  fs.rmSync(src, { recursive: true, force: true });
+  fs.writeFileSync(d.exe, exeBytes(P.readHeader(d.asar).hash));
+  return d;
+}
+
+/** Copies a game folder (both files and the unpacked folder). */
+export function copyGame(from, to) {
+  const a = P.paths(from), b = P.paths(to);
+  fs.mkdirSync(path.dirname(b.asar), { recursive: true });
+  fs.copyFileSync(a.exe, b.exe); fs.copyFileSync(a.asar, b.asar);
+  fs.cpSync(a.unpacked, b.unpacked, { recursive: true });
+  return b;
+}
+
+const vdfPath = p => p.replace(/\\/g, '\\\\');
+/** libraryfolders.vdf text for these library paths; the game's app id goes in the library at index `gameIn`. */
+export function libraryVdf(libs, gameIn) {
+  return `"libraryfolders"\n{\n${libs.map((l, i) => `\t"${i}"\n\t{\n\t\t"path"\t\t"${vdfPath(l)}"\n\t\t"label"\t\t""\n\t\t"apps"\n\t\t{\n${i === gameIn ? `\t\t\t"${P.APP_ID}"\t\t"554567543"\n` : ''}\t\t\t"228980"\t\t"1"\n\t\t}\n\t}\n`).join('')}}\n`;
+}
+export function appManifest(installdir = 'World League Football') {
+  return `"AppState"\n{\n\t"appid"\t\t"${P.APP_ID}"\n\t"name"\t\t"World League Football"\n\t"installdir"\t\t"${installdir}"\n}\n`;
+}
+
+/**
+ * A fake Linux Steam under `home`: kind 'native' (~/.local/share/Steam, with ~/.steam/steam linking to it) or 'flatpak'.
+ * Libraries: the Steam folder itself plus `extraLibs`; the game goes into library `gameIn` (0 = the Steam folder), as `installdir`.
+ * Returns the game folder (not yet filled: copy or make a game there).
+ */
+export function makeLinuxSteam(home, { kind = 'native', extraLibs = [], gameIn = 1, installdir = 'World League Football' } = {}) {
+  const steam = kind === 'flatpak' ? path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam') : path.join(home, '.local', 'share', 'Steam');
+  const libs = [steam, ...extraLibs];
+  for (const l of libs) fs.mkdirSync(path.join(l, 'steamapps', 'common'), { recursive: true });
+  fs.writeFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), libraryVdf(libs, gameIn));
+  if (kind === 'native') { fs.mkdirSync(path.join(home, '.steam'), { recursive: true }); try { fs.symlinkSync(steam, path.join(home, '.steam', 'steam')); } catch { /* exists */ } }
+  fs.writeFileSync(path.join(libs[gameIn], 'steamapps', `appmanifest_${P.APP_ID}.acf`), appManifest(installdir));
+  return path.join(libs[gameIn], 'steamapps', 'common', installdir);
+}

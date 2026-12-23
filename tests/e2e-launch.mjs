@@ -100,6 +100,7 @@ const done = name => fs.rmSync(path.join(ROOT, name), { recursive: true, force: 
 
 // --- the scenarios -----------------------------------------------------------------------------------------------------------
 async function main() {
+  if (!P.DEFAULT_GAME || !fs.existsSync(P.paths(P.DEFAULT_GAME).asar)) { console.log(`SKIPPED: needs the real game (WLF_MOD_GAME_DIR, or gameDir in local.json); not found: ${P.DEFAULT_GAME || '(not set)'}`); return; }
   fs.rmSync(ROOT, { recursive: true, force: true });
   SRC = await originals();
   writeFakes();

@@ -77,6 +77,18 @@ clean separation.
 5. **Settings:** change the curse last name in the panel's Settings, quit and relaunch, and check it's still there and used by Curse.
    Then **Reset to defaults** and check it's back to "curse".
 
+## The standalone program (wlf-mod / wlf-mod.exe)
+
+- `npm test`: unit tests, including Steam detection against fake Linux and Windows Steam layouts (several libraries,
+  Flatpak, spaces in paths) and the per-user folders, settings file and legacy-backup adoption.
+- `npm run build` then `node tests/check-build.mjs`: static checks on both zips and programs (Windows exe is a GUI
+  program, unsigned, carries the app and the panel; the Linux program runs).
+- `WLF_MOD_PROGRAM=$PWD/build/linux-x64/wlf-mod node tests/e2e-program.mjs`: install, status, remove, settings sync,
+  the Steam launch-option wrapper (re-apply after an update, repair after a failed apply, time limit, game never blocked),
+  Flatpak paths and the steam-runtime `run.sh` form, all on a synthetic game. Add `WLF_MOD_E2E_ORIGINALS=<backup folder>`
+  and `WLF_MOD_E2E_UNPACKED=<app.asar.unpacked>` to run the same checks on copies of the real game files.
+- Windows: only the static checks above; the exe has not been run (no Windows machine or Wine here).
+
 ## What's proven, and what isn't
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
