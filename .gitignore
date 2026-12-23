@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Backups of the game's original files (copies of the game: never commit)
+backup/
+backups/
+
+# Game files and anything extracted from the game, wherever they appear (copies, fixtures, caches)
+*.asar
+*.asar.unpacked/
+app.asar*
+*.exe
+resources/
+dist-game/
+extracted/
+*.blob
+
+# Logs
+*.log
+*.log.old
+wlf-log*.txt
+
+# Work, scratch, build output and caches
+.work/
+work/
+scratch/
+tmp/
+build/
+dist/
+.cache/
+coverage/
+
+# Machine-specific settings (game folder, node path)
+local.json
+tools/wlf-launch.local
+
+# Runtime files written by the launch wrapper
+.wlf-launch.lock
+.wlf-launch-reason.*
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

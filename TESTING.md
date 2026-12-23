@@ -1,0 +1,228 @@
+# Testing the WLF mod in a separate save area
+
+The mod is **installed** (see "What's installed now" at the end). Nothing below has been done for you: Claude didn't launch the game,
+didn't change any Steam setting, and didn't touch any save. These steps are for you to do.
+
+**The idea:** run the game once with its own empty Proton prefix (a separate `AppData`), so the test career can't see or touch your
+real career. All careers live in one shared save store inside the prefix (FINDINGS.md section 5), so a separate prefix is the only
+clean separation.
+
+> **Until you've finished testing, don't play a match in your real career.** The mod is already installed, so the pre-match refresh
+> and the pre-match bless (every player in your squad to 99) would run there. Opening the game to save and export (step 1) is fine.
+
+## Steps
+
+### Before you start: protect your real career
+
+1. Launch the game normally from Steam. In your real career:
+   - save to a **manual save slot**;
+   - **export a backup file** with the game's own export.
+
+   Quit the game. *(Optional: also copy the folder `steamapps/compatdata/5484940` somewhere safe yourself.)*
+
+### Switch to a separate save area
+
+2. Create an empty folder for the test prefix. In a terminal: `mkdir -p ~/wlf-test-prefix`
+3. In Steam, right-click **World League Football** → **Properties** → **General**:
+   - turn **off** "Keep game saves in the Steam Cloud" (so the test career never reaches the cloud or comes back down onto your
+     real install);
+   - in **Launch Options**, enter exactly (this keeps the launch wrapper from README.md in place):
+
+     ```
+     STEAM_COMPAT_DATA_PATH="$HOME/wlf-test-prefix" /path/to/wlf-mod/tools/wlf-launch.sh %command%
+     ```
+4. Launch the game from Steam. The first start in a new prefix takes longer while Proton sets it up.
+   **Check that the game opens with no career** (no "Continue" with your club). **If you see your real career, stop:** quit, clear
+   Launch Options, and tell Claude. The separate prefix didn't take effect. *(Not proven: this launch-option trick couldn't be tried
+   without launching the game.)*
+
+### Test
+
+5. Start a **new career**, then go through the checklist below.
+
+### Get back to your real career
+
+6. Quit the game.
+7. Steam → World League Football → Properties → General:
+   - set **Launch Options** back to just the wrapper: `/path/to/wlf-mod/tools/wlf-launch.sh %command%`
+     (or leave the box empty if you don't use the wrapper);
+   - turn Steam Cloud **back on**.
+8. Launch the game. Your real career should be there exactly as you left it. If the game asks *"Which career will you play?"*, choose
+   **"Play this computer's career"**.
+9. Optional: delete `~/wlf-test-prefix` (it holds only the test career).
+
+## Checklist: only what a person has to look at
+
+1. **The game starts with the mod.** There's no integrity error, and the **WLF mod** button is in the bottom-left corner.
+   **Ctrl+Shift+M** opens and closes the panel. Typing in the panel's boxes doesn't trigger game shortcuts.
+2. **Match-day refresh and bless:** use the game's editor to injure, ban, tire and upset two players, then press **Continue** until
+   the calendar stops on your next match day. **Before entering the match**, your squad screen should already show:
+   - no injuries or bans, and full energy and morale;
+   - every player at **99** (rating; in the editor's **Abilities** tab, every ability 99, **aggression 99** too);
+   - **no names changed**: no "bless" anywhere.
+
+   Pre-match bless can be turned off in the panel's Settings (**Bless my squad before each match**). In the game's log,
+   `wlf-log.txt` (in `AppData\Roaming\World League Football` inside the prefix), landing on match day adds a line like
+   `[wlf-mod] pre-match [advance] <fixture>: heal ok, bans ok, energy ok, morale ok, bless 11 changed`. Entering the match adds a
+   `[setup]` line, and reloading on match day adds a `[load]` line, both with "nothing to change". Anything other than `ok` or
+   `nothing to change` names the step and the reason.
+3. **Curse and Bless one player** (find them by name in the panel). Check:
+   - the name ends in "curse" / "bless" and the first name is kept;
+   - in the game editor's **Abilities** tab, rating and abilities are 1 / 99, and aggression is 99 for both (the panel's
+     **Bless aggression** / **Curse aggression** settings, 1–99);
+   - market value has changed.
+4. **Team bless** on an AI club and **Ca-ching**. Check:
+   - the result line counts the club's players;
+   - your club's money shows **€2,000,000,000** and the change appears in the finances.
+5. **Settings:** change the curse last name in the panel's Settings, quit and relaunch, and check it's still there and used by Curse.
+   Then **Reset to defaults** and check it's back to "curse".
+
+## What's proven, and what isn't
+
+**Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
+
+- **Unit tests, 54/54 pass** (`npm test`). Panel logic against a stub game store:
+  - player search (by name, accents ignored, 2+ letters, top 30 by rating, free agents), club search, the club player list;
+  - name building with the **1–40** (last name) and **2–48** (full name) limits, including refusals at 41 and 49 characters;
+  - the exact `liveEdit` actions for curse, bless, team curse, team bless and ca-ching, including the **rating-only fallback** for
+    players without an editable ability profile, aggression from `blessAggression` / `curseAggression` (both 99; other values
+    and invalid ones tested), reputation 100/0, and ca-ching never lowering money;
+  - nothing is sent when the editor is blocked (no career, match on);
+  - settings saved, reloaded, bad names refused, **Reset to defaults**, and the config defaults built into the panel;
+  - **pre-match bless:**
+    - one `player.set` per first-team player of your club, identical to the panel's Bless stats, with **no name fields**;
+    - the rating-only fallback is kept;
+    - players already at the blessed values are **skipped**, and nothing is sent when nothing would change;
+    - nothing is sent when **resuming a match**, when the setting is **off** (in the panel or in the config), or when the editor
+      is blocked;
+    - refusals are logged, not thrown;
+    - **(bug fix)** one player whose edit throws doesn't stop the others, and the failure is logged with the player's id;
+    - **(bug fix)** players you cursed (last name = the curse name from the panel or the config, any case) are not blessed back;
+    - **aggression:** players blessed by the earlier build with aggression 1 are re-sent with 99 on the next match day, and
+      left alone after that. The panel's saved aggression settings (text from the box, 1–99, bad values refused) are used by Bless,
+      Team curse and the pre-match bless, and **Reset to defaults** restores 99;
+    - building and checking payloads for a 40-player squad takes well under 5 ms.
+  - **(bug fix)** the ability check now matches the game's profile reader. A version-2 profile that isn't from source "wlf" or has
+    no valid rating gets the rating-only payload. The stub reproduces the half-finished edit the game's editor makes otherwise
+    (it throws after writing rating and potential).
+  - **(bug fix)** Curse, Bless, team actions and ca-ching report an edit that throws as an error line instead of letting it escape;
+    the panel's confirm always closes.
+
+  The pre-match hook was run on a stub of the game's store class:
+  - four squad actions for your club, then the pre-match bless, and the game's own preparation steps still run;
+  - screen refreshes are muted during the step and done **once** at the end;
+  - it's skipped when resuming a match or when there's no career, club or match;
+  - an error in the mod never breaks the match;
+  - **(bug reproduction)** the previous build's hook, with heal throwing, sends nothing after heal (no bans, energy, morale or
+    bless) on that match and on every later one;
+  - **(bug fix)** with the new hook, any one of heal, bans, energy, morale or bless throwing leaves the others running, on every
+    match. Each run writes one `[wlf-mod] pre-match` line with every step's result (`ok`, `nothing to change`,
+    `refused (<reason>)` or `error <message>`). A line with an error or refusal is a warning. A stale pending match is named.
+  - **(second bug reproduction)** the 10:47 build, with an injured, banned, tired and unhappy player, and a day-by-day Continue
+    walk that lands on match day: nothing is sent and no `[wlf-mod]` line is written. That is exactly
+    what the game's log showed after a `[wlf] days: 4 from …` line. Only entering the match reset the squad.
+  - **(second bug fix) the three triggers:**
+    - **advance:** that same walk resets the squad on landing, with one `[advance]` line and no lines on the other days. Also
+      tested: one jump to match day, an overdue match, an advance nested in an advance (fires once), no date change (doesn't fire),
+      and the advance inside match setup (only the `[setup]` line);
+    - **load:** a career settled on match day is reset after the game's own settle step. On other days it says "not a match day".
+      A pending match is never touched;
+    - **setup:** still runs. Advance, load and setup twice on the same day give "nothing to change" after the first and refresh
+      the screens only once;
+    - never while a match is pending (this one or another), live, or still being processed by the game. Each skip is logged with
+      the reason.
+- **End-to-end on copies of the game files, 57/57 pass** (`node tests/e2e-copies.mjs`; originals from the `./backup` folder of the
+  installed build, the install only read from). Re-run on the 2026-12-21 20:42 UTC game update (still 1.4.0-6, new archive):
+  1. After apply, the new archive header SHA-256 equals the hash written into the exe copy (independent Python check). Only bytes
+     inside the exe's 64-byte hash differ (60 on this build; hex characters that happen to match the old hash stay the same).
+  2. The patched main script and `wlf-mod.js` pass `node --check`. The main script differs from the original only by the two
+     insertions, `index.html` only by the one script tag, and the other 5,452 files are byte-identical. All 5,455 files pass the same
+     integrity check Electron makes.
+  3. Revert restores `app.asar` and the exe **byte-identical** to the originals by SHA-256. A second revert changes nothing, and no
+     temporary files are left.
+  4. A second apply is **refused** with nothing changed. Apply on a copy with a renamed anchor (the pre-match hook, or the money
+     action) is **refused** with the game files unchanged.
+  5. Re-apply after revert works and produces byte-identical files (the build is reproducible).
+  6. The **shipped** hook (cut from the patched main script) and the **shipped** `wlf-mod.js` together, on a stand-in for the
+     game's store with a 30-player squad:
+     - heal, bans, energy and morale, then 30 bless edits;
+     - no names sent and nobody renamed;
+     - rating only for the 6 players without editable abilities;
+     - one screen refresh;
+     - the next match sends only the 4 squad actions (already blessed);
+     - resuming sends nothing;
+     - the mod's own part takes 0.8 ms;
+     - **(bug fix)** heal throwing on two matches in a row never stops bans, energy, morale or the bless, and each match logs one
+       `[wlf-mod]` warning that names the failed step and the error;
+     - **(bug fix)** one player's edit throwing doesn't stop the other 28. A cursed player is left alone, and both are logged;
+     - **(second bug fix)** a 4-day walk landing on match day heals, unbans and refreshes the squad on landing, with one
+       `[advance]` line. Loading on match day runs it again with "nothing to change", and a pending match is never touched;
+     - the main script differs from the original only by the store exposure and the three wrapped functions (prepare, advance,
+       load). Apply is **refused**, with nothing changed, when the calendar-advance anchor is renamed.
+- **Launch wrapper end-to-end on copies, 33/33 pass** (`node tests/e2e-launch.mjs`). The real `tools/wlf-launch.sh` runs against
+  copies (a game folder with spaces in its name), with a fake game command shaped like Steam's (`SteamLaunch AppId=5484940 -- …
+  proton waitforexitandrun …exe`) plus awkward arguments (empty, spaces, quotes, a newline, `$HOME`, `*`, unicode, `;echo`), and a
+  fake notifier:
+  1. **New unmodded build:** backed up (SHA-256), applied, verified, then the game starts with **exactly** the same arguments.
+     Steam's `LD_PRELOAD` still reaches the game. The apply adds **about 19 s** on these copies; the real apply on the game drive
+     on 2026-12-23 finished within the same minute it started.
+  2. **Already modded:** the game starts at once (**about 0.33 s** added), nothing changes, and the game's exit code comes back.
+  3. **Half-finished install** (archive swapped, exe not): repaired from the backup, applied again, byte-identical result.
+  4. **Broken anchor:** the game still starts, unmodded and byte-unchanged. The log and the notification name the missing anchor.
+  5. **Time limit:** the game starts and the copy is unchanged, with a log line and a notification; the next launch applies normally.
+  6. **Stop request during the install step:** the install finishes first; the archive and the exe match.
+  7. **node missing, a different install in the command:** the game starts, notified, nothing touched. **No `%command%`:** exit 1,
+     logged, notified. No temporary files are left.
+  Also: a real `notify-send` with no session-bus variable and a broken `LD_PRELOAD` (as under Steam) shows the notification. And on
+  the real (modded) install with an empty environment (no nvm in PATH), the wrapper said "already modded" in 301 ms and changed
+  nothing.
+- **Real install after the 2026-12-23 game update** (01:37 UTC; Steam replaced both files at 01:30 UTC). No mod code changed:
+  1. The game was checked not to be running.
+  2. `status`: ORIGINAL, unmodded, header `bf29bae5a4c9…` equals the exe's hash, fuses unchanged (`010011001`).
+  3. `backup` copied the new originals to `backup/1.4.0-6-bf29bae5a4c9/`. They are byte-identical to the install (`cmp`, SHA-256),
+     and an independent Python check shows the backed-up exe expects that archive's header. The older backups are unchanged.
+  4. Every anchor matched exactly once. The main script is now `main-B7GHkShY.js`. Compared with the previous build, everything the
+     mod calls differs only by renamed identifiers. Two hooked functions changed inside, with the same signature and return values:
+     `prepareNextMatchParts` now also clears `tactics.captainUndo` before returning true. The calendar advance now schedules Club
+     World friendlies (`settleFriendliesNow`, which doesn't advance the calendar) and refreshes its due lists. No Electron files
+     changed.
+  5. Unit tests 54/54 and end-to-end on copies of the new build 57/57.
+  6. `apply`, then `verify` OK. An independent Python check shows the header hash equals the exe's hash.
+  7. All three backups still hash to their recorded values.
+
+**Not proven (needs the game running, so it's the checklist above):**
+- that Electron accepts the patched archive at startup under Proton (checklist 1);
+- that the panel loads, draws and responds in the game;
+- that the pre-match refresh and bless run before a real match (checklist 2);
+- **how long the pre-match step takes in the real game.** The mod's part is under 1 ms. Each edit also runs the game's own editor
+  checks. Saving is already batched by the game, and the mod mutes screen refreshes until the end, but this can't be timed without
+  the game;
+- that the game's real editor accepts the curse/bless/ca-ching actions as the stub predicts (checklist 3–4), and how many real
+  players fall back to "rating only";
+- that the separate-prefix launch option isolates the test career (step 4).
+
+## What's installed now
+
+- **Mod installed, with pre-match bless, the match-day triggers** (advance, load, setup; independent, logged steps) **and bless
+  aggression 99**, in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC), checked
+  2026-12-23:
+  - `resources/app.asar` SHA-256 `46a0aebf9419d73287a2de3c6694de6a6a64201dc080c68cfd789cb14a767d07` (header hash `88fe94795e64…`);
+  - `World League Football.exe` SHA-256 `e2dd8dc0153a48906dcfea0577b5fcfc5b3aa68dcc6ee83e9fb506fc02757b3c` (only the embedded hash
+    changed).
+  - `node tools/patch.mjs status` says `MODDED (applied by this tool)`.
+- **Originals** of this build in `backup/1.4.0-6-bf29bae5a4c9/`: app.asar `6626ef9a…1dd3c`, exe `54763047…fb5731` (see its
+  `manifest.json`). Keep this folder.
+- **Originals of earlier builds**, kept for the record: `backup/1.4.0-6-625600308f56/` (app.asar `2f54b541…`, exe `0fd0941b…`) and
+  `backup/1.4.0-6-f4c1063dc495/` (app.asar `8baaa869…`, exe `03e991bf…`). Their manifests' `patched` entries describe installs
+  that Steam has since replaced.
+- **Launch wrapper** `tools/wlf-launch.sh`: written and tested, **not yet set in Steam** (that's yours to do; see README.md).
+- **Settings built in:**
+  - last names "curse" / "bless";
+  - aggression 99 for bless and for curse (`blessAggression`, `curseAggression`);
+  - reputation included (bless 100, curse 0);
+  - ca-ching to €2,000,000,000;
+  - hotkey Ctrl+Shift+M;
+  - **pre-match bless on**.
+
+**To undo:** close the game, then run `node tools/patch.mjs revert` in this folder. Or in Steam: Properties → Installed Files →
+**Verify integrity of game files**.

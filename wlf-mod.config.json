@@ -1,0 +1,10 @@
+{
+  "curseLastName": "curse",
+  "blessLastName": "bless",
+  "blessAggression": 99,
+  "curseAggression": 99,
+  "includeReputation": true,
+  "cachingTarget": 2000000000,
+  "hotkey": "Ctrl+Shift+M",
+  "preMatchBless": true
+}

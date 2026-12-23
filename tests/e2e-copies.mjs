@@ -1,0 +1,306 @@
+// End-to-end proof on COPIES of the game files (never the install folder). The original app.asar and exe come from ./backup
+// (checked against its manifest first); app.asar.unpacked (which the mod never changes) is copied from the install, read only.
+//   node tests/e2e-copies.mjs [--game DIR] [--backup DIR]
+// Proves: (1) apply → new header hash equals the hash written into the exe copy, and only those 64 bytes of the exe differ;
+// (2) the patched main script and wlf-mod.js pass a JavaScript syntax check; (4) revert restores byte-identical files (SHA-256);
+// (5) apply refuses to run twice and refuses on a missing anchor, changing nothing. Also: verify/status, re-apply after revert.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as asar from '@electron/asar';
+import * as P from '../tools/patch.mjs';
+import { pathToFileURL } from 'node:url';
+
+const arg = (name, dflt) => (process.argv.includes(name) ? path.resolve(process.argv[process.argv.indexOf(name) + 1]) : dflt);
+const GAME = arg('--game', P.DEFAULT_GAME);
+const BACKUP = arg('--backup', path.join(P.PROJECT, 'backup'));
+const ROOT = path.join(P.PROJECT, '.work', 'copies');
+const results = [];
+const ok = (name, detail = '') => { results.push(['PASS', name, detail]); console.log(`PASS  ${name}${detail ? `: ${detail}` : ''}`); };
+const fail = (name, detail) => { results.push(['FAIL', name, detail]); console.log(`FAIL  ${name}: ${detail}`); process.exitCode = 1; };
+const check = (cond, name, detail = '') => (cond ? ok(name, detail) : fail(name, detail || 'condition false'));
+
+function run(...args) {
+  const r = spawnSync(process.execPath, [path.join(P.PROJECT, 'tools', 'patch.mjs'), ...args], { encoding: 'utf8' });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+}
+let SRC; // { exe, asar, unpacked }: the originals
+async function originals() {
+  // One backup per game build: use the one for the build that is installed (its original or patched files are the installed
+  // ones), since app.asar.unpacked is taken from the install and must belong to the same build.
+  const inst = P.paths(GAME), have = { asar: await P.sha256File(inst.asar), exe: await P.sha256File(inst.exe) };
+  const same = x => x && x.asar.sha256 === have.asar && x.exe.sha256 === have.exe;
+  const dirs = fs.readdirSync(BACKUP, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => path.join(BACKUP, d.name))
+    .filter(d => { try { const mm = JSON.parse(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')); return same(mm.original) || same(mm.patched); } catch { return false; } });
+  if (dirs.length !== 1) throw new Error(`expected one backup in ${BACKUP} for the installed build, found ${dirs.length}`);
+  const m = JSON.parse(fs.readFileSync(path.join(dirs[0], 'manifest.json'), 'utf8'));
+  const src = { exe: path.join(dirs[0], 'World League Football.exe'), asar: path.join(dirs[0], 'app.asar'), unpacked: P.paths(GAME).unpacked, manifest: m };
+  if (await P.sha256File(src.asar) !== m.original.asar.sha256 || await P.sha256File(src.exe) !== m.original.exe.sha256) throw new Error('backup does not match its manifest');
+  return src;
+}
+function copyGame(dest) {
+  const s = SRC, d = P.paths(dest);
+  fs.mkdirSync(path.dirname(d.asar), { recursive: true });
+  fs.copyFileSync(s.exe, d.exe);
+  fs.copyFileSync(s.asar, d.asar);
+  fs.cpSync(s.unpacked, d.unpacked, { recursive: true });
+  return d;
+}
+const shaPair = async d => ({ asar: await P.sha256File(d.asar), exe: await P.sha256File(d.exe) });
+
+// Independent check in Python: header SHA-256 of the archive, the exe's embedded hash, and which exe bytes differ from the original.
+const PY = `
+import sys,struct,hashlib,re
+asar,exe,orig=sys.argv[1:4]
+f=open(asar,'rb'); a,b,c,d=struct.unpack('<4I',f.read(16)); hh=hashlib.sha256(f.read(d)).hexdigest()
+e=open(exe,'rb').read(); o=open(orig,'rb').read()
+m=re.findall(rb'"file":"resources\\\\\\\\app\\.asar","alg":"SHA256","value":"([0-9a-f]{64})"',e)
+diff=[i for k in range(0,len(e),1<<20) if e[k:k+(1<<20)]!=o[k:k+(1<<20)] for i in range(k,min(k+(1<<20),len(e))) if e[i]!=o[i]] if len(e)==len(o) else None
+print(hh, m[0].decode() if len(m)==1 else 'COUNT=%d'%len(m), len(e)==len(o), ('%d,%d,%d'%(min(diff),max(diff),len(diff))) if diff else 'NODIFF', o.find(m[0]) if len(m)==1 else -1, e.find(m[0]) if len(m)==1 else -1)
+`;
+function pyCheck(asarFile, exeFile, origExe) {
+  const out = execFileSync('python3', ['-I', '-c', PY, asarFile, exeFile, origExe], { encoding: 'utf8', maxBuffer: 1 << 20 }).trim().split(' ');
+  return { headerHash: out[0], exeHash: out[1], sameSize: out[2] === 'True', diff: out[3] };
+}
+
+async function brokenFixture(name, from, to) {
+  // A copy of the game whose main script has one anchor renamed, repacked, with the exe hash updated so it is self-consistent.
+  const dir = path.join(ROOT, name), d = P.paths(dir), ex = path.join(ROOT, `${name}-src`);
+  fs.mkdirSync(path.dirname(d.asar), { recursive: true });
+  const base = copyGame(path.join(ROOT, `${name}-base`)); // a full copy, so the archive has its unpacked folder beside it
+  asar.extractAll(base.asar, ex);
+  fs.rmSync(base.game, { recursive: true, force: true });
+  const assets = path.join(ex, 'dist', 'assets');
+  const main = fs.readdirSync(assets).filter(f => f.endsWith('.js')).find(f => fs.readFileSync(path.join(assets, f), 'utf8').includes(P.HOOK_ANCHOR));
+  const src = fs.readFileSync(path.join(assets, main), 'utf8');
+  if (!src.includes(from)) throw new Error(`fixture: ${from} not found`);
+  fs.writeFileSync(path.join(assets, main), src.split(from).join(to));
+  await asar.createPackageWithOptions(ex, d.asar, { unpackDir: 'electron/stadiumConvert' });
+  fs.rmSync(ex, { recursive: true, force: true });
+  const exe = fs.readFileSync(SRC.exe);
+  exe.write(P.readHeader(d.asar).hash, P.exeIntegrity(exe).offset, 'latin1');
+  fs.writeFileSync(d.exe, exe);
+  return d;
+}
+
+// The shipped files working together: the hook exactly as it is in the patched main script, on a stand-in for the game's store
+// (same method names; player.set stored the way the game's editor stores it), and the shipped wlf-mod.js with its baked-in config.
+async function shippedPreMatch(panelFile, patchedMain) {
+  globalThis.__WLF_MOD_TEST__ = true;
+  const panel = await import(`${pathToFileURL(panelFile).href}?e2e`);
+  check(panel.BUILT_IN_CONFIG.preMatchBless === true, 'pre-match bless is on by default in the shipped panel');
+  const cut = code => { const at = patchedMain.indexOf(code); check(at >= 0, 'shipped code found in the patched main script', code.slice(0, 40)); return patchedMain.slice(at, at + code.length); };
+  const hook = cut(P.HOOK_CODE), advance = cut(P.ADVANCE_CODE), settle = cut(P.SETTLE_CODE);
+  const S = new Function(`return (class S{static state=null;static match=null;static calls=[];static notices=0;static notifyMuted=!1;
+    static notify(){if(!this.notifyMuted)this.notices++}static nextUserMatch(){return this.match}static liveEditStatus(){return{block:null}}
+    static liveOn=!1;static liveScreenHeld=!1;static saveBlocked=!1;static placeholder=!1;static date="2030-03-27";static currentDate(){return this.date}
+    ${advance}if(!this.state||a<this.date)return;yield"day";this.date=a}static advanceCalendarTo(a,t=!1){const g=this.advanceCalendarToParts(a,t);for(;!g.next().done;);}
+    ${settle}this.settled=1}
+    static liveEdit(a){this.calls.push(a);if(this.throwOn&&(a.deed===this.throwOn||a.id===this.throwOn))throw new TypeError("Cannot set properties of undefined (setting 'values')");if(a.kind==="player.set"){const p=this.state.playersMap[this.state.userTeamId].find(x=>x.id===a.id);
+      for(const k of["rating","potential","weakFoot","reputation"])if(k in a)p[k]=a[k];p.formScore=a.form;
+      if(a.abilities)p.abilityProfile={...p.abilityProfile,values:{...p.abilityProfile.values,...a.abilities},components:{...p.abilityProfile.components,...a.components}}}
+      if(a.kind==="club.squad"){let n=0;for(const p of this.state.playersMap[a.id]){
+        if(a.deed==="heal"&&(p.injury||p.injuredWeeks)){delete p.injury;p.injuredWeeks=0;n++}if(a.deed==="bans"&&p.suspendedMatches){p.suspendedMatches=0;n++}
+        if(a.deed==="energy"&&(p.energy??100)<100){p.energy=100;n++}if(a.deed==="morale"&&(p.morale??100)<100){p.morale=100;n++}}
+        if(!n)return{success:!1,key:"ledit.club.error.squad."+a.deed}}
+      this.notify();return{success:!0}}
+    ${hook}if(!this.state)return!1;const m=this.nextUserMatch();if(m&&m.date&&m.date>this.date)yield*this.advanceCalendarToParts(m.date,!0);yield 1;return!0}static prepareNextMatch(){const g=this.prepareNextMatchParts();let t=g.next();for(;!t.done;)t=g.next();return t.value}})`)();
+  const prof = () => ({ version: 2, source: 'wlf', rating: 60, values: Object.fromEntries(panel.ABILITIES.map(k => [k, 60])), components: {} });
+  const squad = Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, name: `First${i} Last${i}`, firstName: `First${i}`, lastName: `Last${i}`, rating: 60, abilityProfile: i % 5 ? prof() : undefined }));
+  S.state = { userTeamId: 'me', playersMap: { me: squad, other: [{ id: 'o1', name: 'Other', rating: 50 }] } };
+  S.match = { id: 'fx', played: false };
+  panel.installPreMatch(globalThis, panel.BUILT_IN_CONFIG, null);
+  try {
+    const t0 = performance.now();
+    S.prepareNextMatch();
+    const ms = performance.now() - t0;
+    const sets = S.calls.filter(c => c.kind === 'player.set');
+    check(S.calls.slice(0, 4).map(c => c.deed).join() === 'heal,bans,energy,morale' && sets.length === 30 && S.calls.length === 34,
+      'shipped hook + panel: heal, bans, energy, morale, then one player.set for each of the 30 squad players', `${ms.toFixed(1)} ms for the mod's part`);
+    check(sets.every(c => !('name' in c) && !('lastName' in c) && !('firstName' in c)) && squad.every((p, i) => p.name === `First${i} Last${i}`), 'shipped: no name fields sent, nobody renamed');
+    check(sets.every(c => c.rating === 99 && c.potential === 99) && sets.filter(c => !c.abilities).length === 6, 'shipped: everyone to 99; rating only for the 6 whose abilities cannot be edited');
+    check(S.notices === 1 && S.notifyMuted === false, 'shipped: the screens are refreshed once, not 34 times');
+    S.calls.length = 0;
+    S.prepareNextMatch();
+    check(S.calls.length === 4, 'shipped: before the next match, already-blessed players are skipped (only the 4 squad deeds)');
+    S.calls.length = 0;
+    S.state.pendingMatch = { fixtureId: 'fx' };
+    squad[0].rating = 70;
+    S.prepareNextMatch();
+    check(S.calls.length === 0, 'shipped: resuming a match sends nothing');
+
+    // The bug fix: one step that throws stops nothing else, and every run says what each step did.
+    delete S.state.pendingMatch;
+    const lines = [];
+    const info = console.info, warn = console.warn;
+    console.info = (...a) => lines.push(['info', a.join(' ')]);
+    console.warn = (...a) => lines.push(['warn', a.join(' ')]);
+    try {
+      squad.forEach(p => { p.rating = 60; });
+      S.calls.length = 0; S.throwOn = 'heal';
+      S.prepareNextMatch(); S.prepareNextMatch();
+      const deeds = S.calls.filter(c => c.deed).map(c => c.deed).join();
+      check(deeds === 'heal,bans,energy,morale,heal,bans,energy,morale' && S.calls.filter(c => c.kind === 'player.set').length === 30,
+        'shipped: heal throwing on every match never stops bans, energy, morale or the bless');
+      const hookLines = lines.filter(([, t]) => t.startsWith('[wlf-mod] pre-match [setup] fx:'));
+      check(hookLines.length === 2 && hookLines.every(([lv, t]) => lv === 'warn' && /heal error TypeError: Cannot set properties/.test(t) && /bans (ok|nothing to change), energy (ok|nothing to change), morale (ok|nothing to change)/.test(t)),
+        'shipped: one [wlf-mod] warning line per match, naming the failed step and the error', hookLines[0]?.[1].slice(0, 120));
+      squad.forEach(p => { p.rating = 60; });
+      squad[3].lastName = 'curse';
+      S.calls.length = 0; S.throwOn = 'p1'; lines.length = 0;
+      S.prepareNextMatch();
+      const ids = S.calls.filter(c => c.kind === 'player.set').map(c => c.id);
+      check(ids.length === 29 && !ids.includes('p3') && ids.includes('p29') && squad[3].rating === 60,
+        'shipped: one player throwing does not stop the bless; a cursed player is left alone');
+      check(lines.some(([, t]) => t === '[wlf-mod] pre-match bless p1: error (Cannot set properties of undefined (setting \'values\'))')
+        && lines.some(([lv, t]) => lv === 'info' && /^\[wlf-mod\] pre-match \[setup\] fx: heal .*, bless 28 changed$/.test(t)),
+        'shipped: per-player failures and the step results are logged', lines.map(l => l[1]).join(' | ').slice(0, 200));
+    } finally { console.info = info; console.warn = warn; S.throwOn = null; }
+
+    // The match-day triggers (the second bug): a Continue walk landing on match day, a career loaded on match day.
+    const day = [];
+    console.info = (...a) => day.push(a.join(' '));
+    console.warn = (...a) => day.push(a.join(' '));
+    try {
+      squad[3].lastName = 'Last3';
+      Object.assign(squad[0], { injury: { type: 'knee' }, injuredWeeks: 2, suspendedMatches: 1, energy: 71, morale: 40 });
+      S.date = '2030-03-27';
+      S.match = { id: 'fx_league_r2_m4', date: '2030-03-31', played: false };
+      S.calls.length = 0;
+      for (const d of ['2030-03-28', '2030-03-29', '2030-03-30', '2030-03-31']) S.advanceCalendarTo(d, true);
+      const fresh = !squad[0].injury && !squad[0].injuredWeeks && !squad[0].suspendedMatches && squad[0].energy === 100 && squad[0].morale === 100;
+      check(fresh && day.length === 1 && day[0].startsWith('[wlf-mod] pre-match [advance] fx_league_r2_m4: heal ok, bans ok, energy ok, morale ok, bless '),
+        'shipped: a 4-day walk landing on match day heals, unbans and refreshes the squad at once, with one [advance] line', day[0]);
+      day.length = 0;
+      await S.settleGuarded();
+      check(S.settled === 1 && day.length === 1 && /^\[wlf-mod\] pre-match \[load\] fx_league_r2_m4: heal nothing to change, bans nothing to change, energy nothing to change, morale nothing to change, bless 0 changed$/.test(day[0]),
+        'shipped: loading a career on match day runs it again after the game settles it: nothing to change (safe to repeat)', day[0]);
+      day.length = 0;
+      S.date = '2030-03-27';
+      Object.assign(squad[0], { injuredWeeks: 2, energy: 71 });
+      S.state.pendingMatch = { fixtureId: 'fx_league_r2_m4' };
+      S.calls.length = 0;
+      S.advanceCalendarTo('2030-03-31', true);
+      check(S.calls.length === 0 && squad[0].energy === 71 && day[0] === '[wlf-mod] pre-match [advance] fx_league_r2_m4: skipped, resuming it',
+        'shipped: never during a pending match', day[0]);
+      delete S.state.pendingMatch;
+    } finally { console.info = info; console.warn = warn; }
+  } finally { delete globalThis.__wlfModPreMatch; }
+}
+
+async function main() {
+  fs.rmSync(ROOT, { recursive: true, force: true });
+  fs.mkdirSync(ROOT, { recursive: true });
+  SRC = await originals();
+  const orig = SRC;
+  console.log(`source (read only): originals in ${path.dirname(SRC.asar)}, app.asar.unpacked from ${GAME}`);
+  const original = await shaPair(orig);
+  console.log(`original sha256: app.asar ${original.asar}\n                 exe      ${original.exe}`);
+
+  // A: the real procedure on a full copy.
+  const A = copyGame(path.join(ROOT, 'game-a'));
+  const backupA = path.join(ROOT, 'backup-a');
+  check(JSON.stringify(await shaPair(A)) === JSON.stringify(original), 'copy A is identical to the backed-up originals');
+  check(original.asar === SRC.manifest.original.asar.sha256 && original.exe === SRC.manifest.original.exe.sha256, 'the originals match the backup manifest (SHA-256)');
+  let r = run('status', '--game', A.game, '--backup', backupA);
+  check(r.code === 0 && r.out.includes('ORIGINAL'), 'status on the untouched copy says ORIGINAL');
+  r = run('apply', '--game', A.game, '--backup', backupA, '--work', path.join(ROOT, 'work-a'));
+  console.log(r.out.split('\n').map(l => `      | ${l}`).join('\n'));
+  check(r.code === 0 && r.out.includes('APPLIED and verified'), 'apply on copy A succeeds');
+
+  // Backup made and checked.
+  const bdir = fs.readdirSync(backupA).map(d => path.join(backupA, d))[0];
+  const man = JSON.parse(fs.readFileSync(path.join(bdir, 'manifest.json'), 'utf8'));
+  check(await P.sha256File(path.join(bdir, 'app.asar')) === original.asar && await P.sha256File(path.join(bdir, 'World League Football.exe')) === original.exe
+    && man.original.asar.sha256 === original.asar && man.original.exe.sha256 === original.exe, 'backup holds byte-identical originals (SHA-256)', path.basename(bdir));
+
+  // (1) header hash == exe hash, only those 64 bytes differ (independent Python check).
+  const py = pyCheck(A.asar, A.exe, orig.exe);
+  check(py.headerHash === py.exeHash, '(1) new header SHA-256 equals the hash written into the exe copy', py.headerHash);
+  check(py.headerHash !== P.readHeader(orig.asar).hash, '(1) the header hash changed (the archive is really different)');
+  const [lo, hi, n] = py.diff.split(',').map(Number);
+  const hashOffset = P.exeIntegrity(fs.readFileSync(orig.exe)).offset;
+  check(py.sameSize && lo >= hashOffset && hi < hashOffset + 64 && n <= 64, '(1) only the 64 hash bytes of the exe differ',
+    `${n} bytes differ, offsets ${lo}-${hi}, hash at ${hashOffset}-${hashOffset + 63}`);
+
+  // Every file's integrity in the patched copy, as Electron checks it.
+  const files = P.verifyArchiveIntegrity(A.asar, A.unpacked);
+  ok('every file in the patched archive passes the integrity check', `${files} files`);
+  r = run('verify', '--game', A.game);
+  check(r.code === 0 && r.out.includes('verify: OK'), 'verify command on the patched copy', r.out.trim().split('\n').pop());
+  r = run('status', '--game', A.game, '--backup', backupA);
+  check(r.out.includes('MODDED (applied by this tool'), 'status says MODDED');
+
+  // (2) Syntax check of the patched main script and wlf-mod.js, extracted with the library (independent of the patcher's reader).
+  const chk = path.join(ROOT, 'syntax');
+  fs.mkdirSync(chk, { recursive: true });
+  const mainName = man.patched.mainScript;
+  fs.writeFileSync(path.join(chk, 'main.mjs'), asar.extractFile(A.asar, `dist/assets/${mainName}`));
+  fs.writeFileSync(path.join(chk, 'wlf-mod.mjs'), asar.extractFile(A.asar, 'dist/assets/wlf-mod.js'));
+  fs.writeFileSync(path.join(chk, 'original-main.mjs'), asar.extractFile(orig.asar, `dist/assets/${mainName}`));
+  for (const f of ['original-main.mjs', 'main.mjs', 'wlf-mod.mjs']) {
+    const s = spawnSync(process.execPath, ['--check', path.join(chk, f)], { encoding: 'utf8' });
+    check(s.status === 0, `(2) syntax check: ${f === 'main.mjs' ? `patched ${mainName}` : f === 'original-main.mjs' ? `original ${mainName} (control)` : 'wlf-mod.js'}`, s.stderr.trim());
+  }
+  const patchedMain = fs.readFileSync(path.join(chk, 'main.mjs'), 'utf8'), origMain = fs.readFileSync(path.join(chk, 'original-main.mjs'), 'utf8');
+  let undone = patchedMain.replace(P.STORE_CODE, '');
+  for (const [anchor, code] of P.REPLACEMENTS) undone = undone.replace(code(), () => anchor);
+  check(patchedMain.length - origMain.length === P.REPLACEMENTS.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length)
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure and the three wrapped functions (prepare, advance, load)');
+  const idx = asar.extractFile(A.asar, 'dist/index.html').toString('utf8'), idxOrig = asar.extractFile(orig.asar, 'dist/index.html').toString('utf8');
+  check(idx.replace(`\n    ${P.PANEL_TAG}`, '') === idxOrig && idx.includes(P.PANEL_TAG), 'index.html differs only by the panel script tag');
+  const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
+  check(panel.includes(JSON.stringify(P.loadConfig(path.join(P.PROJECT, 'wlf-mod.config.json')))), 'wlf-mod.js carries the settings from wlf-mod.config.json');
+  check(patchedMain.includes(P.HOOK_CODE) && P.HOOK_CODE.includes('__wlfModPreMatch') && panel.includes('installPreMatch(globalThis'), 'the shipped hook calls the pre-match bless and the shipped panel registers it');
+  await shippedPreMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);
+  const unchanged = [...P.walkHeader(P.readHeader(orig.asar).json)].map(([p]) => p).filter(p => p !== `dist/assets/${mainName}` && p !== 'dist/index.html');
+  const newHdr = P.readHeader(A.asar).json, newMap = new Map([...P.walkHeader(newHdr)]), oldMap = new Map([...P.walkHeader(P.readHeader(orig.asar).json)]);
+  const changed = unchanged.filter(p => !newMap.has(p) || newMap.get(p).integrity.hash !== oldMap.get(p).integrity.hash);
+  check(changed.length === 0 && newMap.size === oldMap.size + 1, 'all other files are byte-identical; one file added (wlf-mod.js)', `${unchanged.length} files unchanged`);
+
+  // (5a) apply refuses to run twice, changing nothing.
+  const before = await shaPair(A);
+  r = run('apply', '--game', A.game, '--backup', backupA, '--work', path.join(ROOT, 'work-a2'));
+  check(r.code === 3 && /REFUSED: the mod is already applied/.test(r.out), '(5) a second apply is refused', r.out.trim());
+  check(JSON.stringify(await shaPair(A)) === JSON.stringify(before), '(5) ... and nothing changed');
+
+  // (4) revert restores byte-identical originals.
+  r = run('revert', '--game', A.game, '--backup', backupA);
+  check(r.code === 0 && r.out.includes('REVERTED'), 'revert on copy A succeeds', r.out.trim());
+  const after = await shaPair(A);
+  check(after.asar === original.asar && after.exe === original.exe, '(4) revert restores byte-identical app.asar and exe (SHA-256)', `${after.asar.slice(0, 16)}… ${after.exe.slice(0, 16)}…`);
+  r = run('revert', '--game', A.game, '--backup', backupA);
+  check(r.code === 0 && r.out.includes('nothing to do'), 'a second revert changes nothing');
+  check(!fs.readdirSync(path.dirname(A.asar)).some(f => f.includes('wlfmod-tmp')) && !fs.readdirSync(A.game).some(f => f.includes('wlfmod-tmp')), 'no temporary files left behind');
+
+  // Re-apply after revert (the after-a-game-update path) works and reuses the checked backup.
+  r = run('apply', '--game', A.game, '--backup', backupA, '--work', path.join(ROOT, 'work-a3'));
+  check(r.code === 0 && r.out.includes('backup: re-checked'), 'apply again after revert works (backup re-checked)');
+  const re = await shaPair(A);
+  const firstPatched = man.patched;
+  check(!!firstPatched && re.asar === firstPatched.asar.sha256 && re.exe === firstPatched.exe.sha256, 're-apply produces byte-identical files to the first apply (the build is reproducible)');
+  r = run('revert', '--game', A.game, '--backup', backupA);
+  check(r.code === 0 && JSON.stringify(await shaPair(A)) === JSON.stringify(original), 'second revert again byte-identical');
+  fs.rmSync(A.game, { recursive: true, force: true });
+
+  // (5b) a missing anchor is refused and nothing is written.
+  for (const [name, from, to, expect] of [
+    ['game-b1', P.HOOK_ANCHOR, 'static*prepareNextMatchPartz(){', /expected exactly one script with static\*prepareNextMatchParts/],
+    ['game-b2', 'case"club.cash":', 'case"club.money":', /club money action: expected exactly 1/],
+    ['game-b3', P.ADVANCE_ANCHOR, 'static*advanceCalendarToParts(a,t=!1){', /calendar advance anchor: expected exactly 1/],
+  ]) {
+    const B = await brokenFixture(name, from, to);
+    const b0 = await shaPair(B);
+    const rb = run('status', '--game', B.game, '--backup', path.join(ROOT, `backup-${name}`));
+    check(rb.out.includes('ORIGINAL'), `fixture ${name} is self-consistent (header hash matches its exe)`);
+    r = run('apply', '--game', B.game, '--backup', path.join(ROOT, `backup-${name}`), '--work', path.join(ROOT, `work-${name}`));
+    check(r.code === 3 && expect.test(r.out), `(5) apply refuses on a missing anchor (${to.slice(0, 24)})`, r.out.trim().split('\n').slice(0, 3).join(' / '));
+    check(JSON.stringify(await shaPair(B)) === JSON.stringify(b0), '(5) ... and the game files are unchanged');
+    check(!fs.existsSync(path.join(ROOT, `work-${name}`)), '(5) ... and its scratch folder was removed');
+    fs.rmSync(B.game, { recursive: true, force: true });
+  }
+
+  console.log(`\n${results.filter(x => x[0] === 'PASS').length} passed, ${results.filter(x => x[0] === 'FAIL').length} failed`);
+}
+
+main().catch(e => { console.error(e); process.exit(1); }).then(() => { if (results.some(x => x[0] === 'FAIL')) process.exit(1); });
