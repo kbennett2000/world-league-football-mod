@@ -134,7 +134,8 @@ function run(H, args, { extra = {}, input = '', cwd = H.home, program = PROGRAM 
   const a = read('.args');
   const log = logText(H), newLog = log.slice(before);
   // What the program said: its console output, or (Windows, LOG_ONLY) the lines it added to its log during this run.
-  const out = LOG_ONLY ? newLog : `${r.stdout}${r.stderr}`;
+  // Windows: when the log says nothing, show what else there is (exit code, start error, any output), so a failure explains itself.
+  const out = LOG_ONLY ? (newLog || `(nothing new in the log; exit ${r.status}${r.error ? `, ${r.error.code || r.error.message}` : ''}; output: ${`${r.stdout}${r.stderr}`.trim().slice(0, 400)})`) : `${r.stdout}${r.stderr}`;
   return { code: r.status, out, ms, args: a === null ? null : a.split('\0').slice(0, -1), notify: read('.notify'), preload: read('.preload'), cwd: read('.cwd')?.trim() ?? null, log, newLog, error: r.error };
 }
 

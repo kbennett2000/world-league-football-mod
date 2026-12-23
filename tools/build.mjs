@@ -207,7 +207,9 @@ async function main() {
     define: {
       WLF_PANEL_SOURCE: JSON.stringify(fs.readFileSync(path.join(ROOT, 'src', 'wlf-mod.js'), 'utf8')),
       WLF_MOD_VERSION: JSON.stringify(pkg.version),
-      'import.meta.url': JSON.stringify('file:///wlf-mod/src/app/main.mjs'),
+      // A placeholder for the modules' own address. It must be a valid file URL on Windows too (with a drive letter): Node refuses
+      // to turn "file:///wlf-mod/..." into a path on Windows, and the program would stop before doing anything.
+      'import.meta.url': JSON.stringify('file:///C:/wlf-mod-program/src/app/main.mjs'),
     },
   });
   log(`bundle: ${path.relative(ROOT, bundle)} (${fs.statSync(bundle).size} bytes)`);

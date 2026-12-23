@@ -97,9 +97,9 @@ const ps = s => `'${String(s).replace(/'/g, "''")}'`;
 export const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-EncodedCommand'];
 /**
  * Runs a PowerShell script and returns its output. PowerShell is started hidden, so no console window appears beside the dialogs.
- * Windows applies that "hidden" to the first window the script shows, so every script first shows and closes an invisible window
- * (PS_HEAD): the dialog after it then shows normally. Dialogs are kept above other windows, so they never open behind the game or
- * a file browser.
+ * Windows hands that "hidden" start-up state to the first "show window" call the process makes, whatever window it is for; without
+ * care the menu itself would stay invisible. So every script makes that first call itself, on a hidden helper window (PS_HEAD),
+ * and each form shows itself again once it is up. Dialogs are kept above other windows, so they never open behind the game.
  */
 export function runPs(script, { timeout } = {}) {
   const r = spawnSync('powershell.exe', [...PS_ARGS, psEncoded(script)], { encoding: 'utf8', windowsHide: true, ...(timeout ? { timeout } : {}) });
@@ -108,14 +108,14 @@ export function runPs(script, { timeout } = {}) {
 const PS_HEAD = `$ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace WlfMod -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$first = New-Object System.Windows.Forms.Form
-$first.ShowInTaskbar = $false; $first.Opacity = 0; $first.FormBorderStyle = 'None'; $first.StartPosition = 'Manual'
-$first.Location = New-Object System.Drawing.Point(-32000, -32000); $first.Size = New-Object System.Drawing.Size(1, 1)
-$first.Show(); $first.Close(); $first.Dispose()
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true; $owner.ShowInTaskbar = $false
+[void][WlfMod.Win]::ShowWindow($owner.Handle, 0)
 `;
+/** For a form: once it is up, show it for certain and bring it to the front. */
+const SHOW_FORM = '$f.Add_Shown({ [void][WlfMod.Win]::ShowWindow($f.Handle, 5); $f.Activate() })';
 
 /** The PowerShell scripts behind each dialog (exported for the Windows tests, which run them exactly as the program does). */
 export const psScripts = {
@@ -130,7 +130,7 @@ $p.Controls.Add($b)`).join('\n');
 $f = New-Object System.Windows.Forms.Form
 $f.Text = ${ps(title)}; $f.StartPosition = 'CenterScreen'; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.TopMost = $true
 $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.Padding = New-Object System.Windows.Forms.Padding(10)
-$f.Add_Shown({ $f.Activate() })
+${SHOW_FORM}
 $p = New-Object System.Windows.Forms.FlowLayoutPanel
 $p.FlowDirection = 'TopDown'; $p.AutoSize = $true; $p.AutoSizeMode = 'GrowAndShrink'
 $l = New-Object System.Windows.Forms.Label
@@ -148,6 +148,7 @@ if ($d.ShowDialog($owner) -eq 'OK') { Write-Output $d.SelectedPath }`,
 $f.Text = 'World League Football mod'; $f.StartPosition = 'CenterScreen'; $f.Width = 420; $f.Height = 140; $f.FormBorderStyle = 'FixedDialog'; $f.ControlBox = $false; $f.TopMost = $true
 $l = New-Object System.Windows.Forms.Label; $l.Text = ${ps(text)}; $l.Dock = 'Fill'; $l.TextAlign = 'MiddleCenter'
 $f.Controls.Add($l)
+${SHOW_FORM}
 [void]$f.ShowDialog()`,
 };
 

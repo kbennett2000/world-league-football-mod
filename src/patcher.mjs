@@ -21,7 +21,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The source checkout (only meaningful when run from source; the standalone program passes every path explicitly). */
 export const PROJECT = path.resolve(HERE, '..');
 /** Machine-specific settings, kept out of the repository: local.json in the project folder ({"gameDir": "..."}). */
-function localSettings() { try { return JSON.parse(fs.readFileSync(path.join(PROJECT, 'local.json'), 'utf8')); } catch { return {}; } }
+// local.json (a developer's game folder) belongs to a source checkout; the built program never reads it.
+// eslint-disable-next-line no-undef
+function localSettings() { if (typeof WLF_PANEL_SOURCE === 'string') return {}; try { return JSON.parse(fs.readFileSync(path.join(PROJECT, 'local.json'), 'utf8')); } catch { return {}; } }
 /** The game folder: WLF_MOD_GAME_DIR, else local.json's gameDir, else empty (commands then need --game). */
 export const DEFAULT_GAME = process.env.WLF_MOD_GAME_DIR || localSettings().gameDir || '';
 export const EXE_NAME = 'World League Football.exe';

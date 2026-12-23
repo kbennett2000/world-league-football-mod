@@ -41,6 +41,11 @@ try {
   check(/public domain/.test(licL) && licL === fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8') && licW === licL.replace(/\n/g, '\r\n')
     && /Unlicense/.test(readmeW) && /belong to their owners/.test(readmeW) && /Unlicense/.test(readmeL) && /belong to their owners/.test(readmeL),
     'zips carry LICENSE.txt (the Unlicense) and the READMEs say the game belongs to its owners');
+  // Every file URL built into the program must be valid on Windows as well (a drive letter), or the Windows program stops at start.
+  const bundled = fs.readFileSync(path.join(ROOT, 'build', 'wlf-mod.cjs'), 'utf8');
+  const urls = [...new Set(bundled.match(/file:\/\/\/[^"'`\s]+/g) || [])];
+  const badUrls = urls.filter(u => { try { fileURLToPath(u, { windows: true }); fileURLToPath(u, { windows: false }); return false; } catch { return true; } });
+  check(urls.length > 0 && badUrls.length === 0, 'every file URL built into the program is valid on Windows and Linux', badUrls.join(' ') || urls.join(' '));
   check(/%command%/.test(readmeW) && /\r\n/.test(readmeW) && /%command%/.test(readmeL) && !/\r\n/.test(readmeL), 'READMEs explain the launch option (Windows line endings for Windows)');
   const sums = fs.readFileSync(path.join(DIST, 'SHA256SUMS.txt'), 'utf8');
   check(sums.includes(`${sha(winZip)}  ${path.basename(winZip)}`) && sums.includes(`${sha(linZip)}  ${path.basename(linZip)}`), 'SHA256SUMS.txt matches the zips');
