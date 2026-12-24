@@ -673,3 +673,35 @@ confirm step. His reserve or youth sides are separate clubs and are not healed b
 | # | File | Anchor | Change |
 |---|---|---|---|
 | 6 | `dist/assets/main-<hash>.js` | the injure check and the translator, found by shape (exactly once each) | one line before the injure check's function, as above |
+
+## 12. Which mod is in the game: the version stamp (added for 1.1.0)
+
+**The problem:** 1.0.0 decided "already modded" by finding the mod's marker and comparing only the settings built into
+`wlf-mod.js`. A new program with new mod code but the same settings would leave an old mod in the game for good, and an old
+program with other settings would quietly replace a newer mod.
+
+**The stamp:** every install now writes `/* WLF_MOD_BUILD {"version":"…","code":"…"} */` as the first line of
+`dist/assets/wlf-mod.js`, the one file in the archive that is entirely the mod's. `code` is the first 16 hex characters of a
+SHA-256 over everything the mod adds except the settings: the panel source with its settings block replaced by a fixed word, the
+store exposure, every wrapper's anchor and code, the injury line's patterns and template, and the `index.html` pattern and tag.
+So two programs with the same version but different mod code are told apart, and settings never change the fingerprint. An
+install without the stamp was made by 1.0.0 (or earlier).
+
+**Reading it** needs the archive header (already read for the "is it modded" check) and the first line of one small file: about
+2 ms on a synthetic game, a few milliseconds on the real one, and no hashing of the 100 MB archive.
+
+**The rules** (`compareBuild` and `modPlan` in `src/patcher.mjs`, used by Install, Check status, the program's launch option and
+`tools/wlf-auto.mjs`):
+
+| In the game | Decision |
+|---|---|
+| no mod | install |
+| no stamp (1.0.0), a lower version, or the same version with another code | update, even when the settings match |
+| the same version and code, other settings | update (settings) |
+| the same version and code, the same settings | nothing: the game starts at once |
+| a higher version | keep: never replaced by an older program; the launch option starts the game, Install refuses and says so |
+
+An update is built from the verified backup's original `app.asar`, never from the modded one, and the game is touched only at
+the final swap (which restores the originals if it fails). A failed update therefore leaves the mod the game had, or the
+originals; the launch option starts the game either way and its notification says which ("mod not updated … started with the
+mod it already had").

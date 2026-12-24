@@ -5,6 +5,7 @@
 - [The game won't start](#the-game-wont-start)
 - [The mod didn't come back after a game update](#the-mod-didnt-come-back-after-a-game-update)
 - [I got a "mod not applied" notification](#i-got-a-mod-not-applied-notification)
+- [How do I update the mod when a new version comes out?](#how-do-i-update-the-mod-when-a-new-version-comes-out)
 - [Windows says "Windows protected your PC", or my antivirus complains](#windows-says-windows-protected-your-pc-or-my-antivirus-complains)
 - [The panel won't open](#the-panel-wont-open)
 - [Nothing happens when I double-click the program (Linux)](#nothing-happens-when-i-double-click-the-program-linux)
@@ -51,6 +52,23 @@ The game started normally, just without the mod. The notification says why:
   waiting. Nothing was changed, and the next start tries again.
 
 The details are in the [log](#where-is-the-log).
+
+A notification titled **mod not updated** means the game had an older version of the mod and the new one couldn't be put in.
+The game started with the mod it already had, and nothing was changed. The reasons are the same as above. If it says **"the
+backup of the game's original files is damaged"**, use **Verify integrity of game files** (see above), then run the program
+and choose **Install the mod** again.
+
+### How do I update the mod when a new version comes out?
+
+1. Download the new zip from the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest)
+   and unzip it.
+2. Close the game.
+3. Run the new program and choose **Install the mod**. It replaces the older mod in the game (about a minute) and also the
+   copy of the program that Steam's launch option uses. Your settings, your careers and the launch option line stay as they
+   are.
+
+**Check status** shows which version is in the game, and whether the program you're running has a newer one. An older program
+never replaces a newer mod: it says so and changes nothing. More in [After game updates](game-updates.md#updating-the-mod-itself-when-a-new-version-comes-out).
 
 ### Windows says "Windows protected your PC", or my antivirus complains
 
