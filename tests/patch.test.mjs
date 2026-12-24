@@ -483,3 +483,75 @@ test('config validation', () => {
     ]) assert.throws(() => P.loadConfig(write(bad)), P.Refusal, JSON.stringify(bad));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Match day extras: the two optional wrappers (runEngine, liveMatchSetup), shaped as the game's.
+const ENGINE_STUB = 'static engineRuns=[];static runEngine(a,t,o){this.engineRuns.push({fixture:a.id,input:t,user:o});return{score:[0,0]}}'
+  + 'static setupInput=null;static liveMatchSetup(){if(!this.state)return null;const a=this.nextUserMatch();return{fixture:a,input:this.setupInput,seed:7}}';
+const STUB_X = STUB.replace('static slicing=!1;', ENGINE_STUB + 'static slicing=!1;');
+const loadX = (src = STUB_X) => { delete globalThis.__wlfModStore; delete globalThis.__wlfModMatchExtras; return new Function(`return ${P.patchMain(src)}`)(); };
+
+test('match day extras: both hooks go in; the instant result and the match setup hand his match to __wlfModMatchExtras', () => {
+  assert.equal(P.matchExtrasProblem(STUB_X), null);
+  const patched = P.patchMain(STUB_X);
+  assert.ok(patched.includes(P.ENGINE_CODE) && patched.includes(P.SETUP_CODE));
+  const S = loadX();
+  const calls = [];
+  const input = { home: { spirit: 1 }, away: { spirit: 1 } }, changed = { home: { spirit: 4 }, away: { spirit: 1 } };
+  globalThis.__wlfModMatchExtras = (store, f, i, how) => { calls.push([store === S, f.id, i === input, how]); return changed; };
+  S.runEngine({ id: 'ai_v_ai' }, input, false); // no manager's club: not handed over
+  S.runEngine({ id: 'mine' }, input, true);
+  assert.deepEqual(calls, [[true, 'mine', true, 'instant']]);
+  assert.equal(S.engineRuns[0].input, input, 'other clubs play the game\'s own setup');
+  assert.equal(S.engineRuns[1].input, changed, 'his match plays the changed copy');
+  S.state = {}; S.match = { id: 'mine' }; S.setupInput = input;
+  const r = S.liveMatchSetup();
+  assert.equal(r.input, changed);
+  assert.deepEqual(calls[1], [true, 'mine', true, 'live']);
+  globalThis.__wlfModMatchExtras = () => undefined; // nothing on: the game's own setup
+  assert.equal(S.liveMatchSetup().input, input);
+  delete globalThis.__wlfModMatchExtras; // panel not loaded
+  assert.equal(S.liveMatchSetup().input, input);
+  assert.deepEqual(S.runEngine({ id: 'mine' }, input, true), { score: [0, 0] });
+});
+
+test('match day extras: an error in the extras is logged and the match plays the game\'s own setup', () => {
+  const S = loadX();
+  const input = { home: {}, away: {} };
+  globalThis.__wlfModMatchExtras = () => { throw new Error('boom'); };
+  const warn = console.warn, seen = [];
+  console.warn = m => seen.push(m);
+  try { S.runEngine({ id: 'mine' }, input, true); } finally { console.warn = warn; }
+  assert.equal(S.engineRuns.at(-1).input, input);
+  assert.match(seen[0], /^\[wlf-mod\] match day extras: error Error: boom/);
+});
+
+test('match day extras are optional: a missing or doubled anchor leaves them out and the rest of the mod still goes in', () => {
+  for (const broken of [STUB_X.replace('static runEngine(a,t,o){', 'static runEngine(a,t){'), STUB_X.replace('static liveMatchSetup(){', 'static liveMatchSetupX(){'), STUB, STUB_X.replace('static slicing=!1;', 'static liveMatchSetup(){return null}static slicing=!1;')]) {
+    assert.match(P.matchExtrasProblem(broken), /^match day extras left out: expected exactly 1 of/);
+    const out = P.patchMain(broken);
+    assert.ok(!out.includes('__wlfModOrigRunEngine') && !out.includes('__wlfModOrigLiveMatchSetup'));
+    assert.ok(out.includes(P.HOOK_CODE) && out.includes(P.AFTER_MATCH_CODE) && out.includes(P.STORE_CODE), 'the rest of the mod is patched as before');
+    assert.deepEqual(P.mainProblems(broken), P.mainProblems(STUB), 'they add no reason to refuse the install');
+  }
+});
+
+test('config: match day extras off by default; strengths checked; an older settings file gets the defaults', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wlf-x-'));
+  const f = path.join(dir, 'c.json');
+  const base = JSON.parse(fs.readFileSync(path.join(P.PROJECT, 'wlf-mod.config.json'), 'utf8'));
+  try {
+    assert.equal(base.runUpTheScore, 'off'); assert.equal(base.weakenOpponent, 'off'); assert.equal(base.curseOpponent, false);
+    const old = { ...base }; for (const k of ['runUpTheScore', 'weakenOpponent', 'curseOpponent', 'runUpStrength', 'weakenStrength']) delete old[k];
+    fs.writeFileSync(f, JSON.stringify(old));
+    const c = P.loadConfig(f);
+    assert.deepEqual([c.runUpTheScore, c.weakenOpponent, c.curseOpponent, c.runUpStrength, c.weakenStrength], ['off', 'off', false, P.DEFAULT_RUN_UP, P.DEFAULT_WEAKEN]);
+    for (const bad of [{ runUpTheScore: 'max' }, { weakenOpponent: true }, { curseOpponent: 'yes' }, { runUpStrength: { low: 1.5, medium: 2 } },
+      { runUpStrength: { low: 0.5, medium: 2, high: 3 } }, { runUpStrength: { low: 2, medium: 3, high: 25 } }, { weakenStrength: { low: 0.8, medium: 0.6, high: 0 } },
+      { weakenStrength: { low: 1.2, medium: 0.6, high: 0.4 } }, { weakenStrength: [0.8, 0.6, 0.4] }]) {
+      fs.writeFileSync(f, JSON.stringify({ ...base, ...bad }));
+      assert.throws(() => P.loadConfig(f), P.Refusal, JSON.stringify(bad));
+    }
+    fs.writeFileSync(f, JSON.stringify({ ...base, runUpTheScore: 'high', runUpStrength: { low: 2, medium: 5, high: 10 } }));
+    assert.equal(P.loadConfig(f).runUpStrength.high, 10);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

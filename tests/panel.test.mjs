@@ -237,7 +237,7 @@ test('game refusals are reported, not hidden', () => {
 
 test('settings: save, reload, refuse bad names, reset to defaults', () => {
   const st = memoryStorage();
-  const D = { curseLastName: 'curse', blessLastName: 'bless', blessAggression: 99, curseAggression: 99, preMatchBless: true, logoPreview: true, inboxAfterMatch: true };
+  const D = { curseLastName: 'curse', blessLastName: 'bless', blessAggression: 99, curseAggression: 99, preMatchBless: true, logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false };
   assert.deepEqual(mod.loadSettings(st, CONFIG), D);
   assert.equal(mod.saveSetting(st, 'curseLastName', '  Doom   Bringer ', CONFIG).ok, true);
   assert.deepEqual(JSON.parse(st.getItem(mod.SETTINGS_KEY)), { ...D, curseLastName: 'Doom Bringer' });
@@ -263,7 +263,7 @@ test('settings: bless and curse aggression follow the same pattern, and Curse, B
   assert.equal(st.getItem(mod.SETTINGS_KEY), null, 'nothing saved by a refused value');
   assert.equal(mod.saveSetting(st, 'blessAggression', ' 60 ', CONFIG).settings.blessAggression, 60, 'the panel box gives text');
   assert.equal(mod.saveSetting(st, 'curseAggression', 12, CONFIG).settings.curseAggression, 12);
-  assert.deepEqual(mod.loadSettings(st, CONFIG), { curseLastName: 'curse', blessLastName: 'bless', blessAggression: 60, curseAggression: 12, preMatchBless: true, logoPreview: true, inboxAfterMatch: true });
+  assert.deepEqual(mod.loadSettings(st, CONFIG), { curseLastName: 'curse', blessLastName: 'bless', blessAggression: 60, curseAggression: 12, preMatchBless: true, logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false });
   assert.equal(mod.saveSetting(st, 'blessLastName', 'Holy', CONFIG).settings.blessAggression, 60, 'saving a name keeps the aggression');
   const eff = mod.effectiveConfig(CONFIG, mod.loadSettings(st, CONFIG));
   const s = gameLikeStore();

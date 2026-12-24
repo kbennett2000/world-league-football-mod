@@ -8,5 +8,18 @@
   "hotkey": "Ctrl+Shift+M",
   "preMatchBless": true,
   "logoPreview": true,
-  "inboxAfterMatch": true
+  "inboxAfterMatch": true,
+  "runUpTheScore": "off",
+  "weakenOpponent": "off",
+  "curseOpponent": false,
+  "runUpStrength": {
+    "low": 1.5,
+    "medium": 2.5,
+    "high": 4
+  },
+  "weakenStrength": {
+    "low": 0.8,
+    "medium": 0.6,
+    "high": 0.4
+  }
 }
