@@ -20,7 +20,9 @@ const STORE = '(class S{static state=null;static match=null;static date="2030-03
   + 'static markInboxMessagesRead(a){if(this.markThrows)throw new Error("store busy");if(!this.state?.inboxMessages)return;const t=new Set(a);let o=!1;'
   + 'for(const n of this.state.inboxMessages)t.has(n.id)&&!n.read&&(n.read=!0,o=!0);o&&this.saveLightAndNotify()}'
   + 'static markAllInboxMessagesRead(){this.state.inboxMessages.forEach(m=>m.read=!0);this.saveLightAndNotify()}'
-  + 'static peekPreWalkStop(){return this.preWalk}})';
+  + 'static peekPreWalkStop(){return this.preWalk}'
+  // the injure check and translator the patcher also needs (shaped as in the game)
+  + 'static{const K=["knee"],M=210,L="en",C=t=>null;function w(e,a,t=L){const o=C(t),n=t==="tr"?1:0;return e}function inj(e,a,t){return K.includes(a.injury)?Y(a.days,[1,M])?1:2:3}function Y(){}}})';
 
 function memoryStorage() {
   const m = new Map();

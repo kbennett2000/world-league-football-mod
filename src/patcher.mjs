@@ -193,6 +193,21 @@ export const REPLACEMENTS = [[HOOK_ANCHOR, () => HOOK_CODE], [ADVANCE_ANCHOR, ()
 /** The original functions the replacements keep, each named twice in the patched script (its definition and its call). */
 export const ORIGINALS = ['__wlfModOrigPrepareNextMatchParts', '__wlfModOrigAdvanceCalendarToParts', '__wlfModOrigSettleGuarded', '__wlfModOrigAdoptLiveResult'];
 export const STORE_CODE = 'static{globalThis.__wlfModStore=this}';
+// Team injury (docs/developers/FINDINGS.md section 11): the game's own list of injuries, its longest injury in days and its
+// translated injury names, as the editor's player.injure action checks them. The action's function is found by its shape, which
+// names the list and the limit it checks; the game's translator by the start of its body. A line placed just before the action's
+// function (top level of the main script) hands the panel getters for them, so the panel always offers what the game accepts.
+const ID = '[A-Za-z_$][\\w$]*';
+export const INJURY_RE = new RegExp(`(?<=[;}])function ${ID}\\(e,a,t\\)\\{return (${ID})\\.includes\\(a\\.injury\\)\\?${ID}\\(a\\.days,\\[1,(${ID})\\]\\)`, 'g');
+export const TRANSLATE_RE = new RegExp(`(?<=[;}])function (${ID})\\(e,a,t=${ID}\\)\\{const o=${ID}\\(t\\),n=t==="tr"\\?`, 'g');
+export const injuryCode = (list, max, tr) => `globalThis.__wlfModInjury={kinds:()=>${list},maxDays:()=>${max},label:k=>${tr}("health.kind."+k)};`;
+/** Where the injury line goes and what it says, or {problem}. */
+export function injuryInsert(src) {
+  const rule = [...src.matchAll(INJURY_RE)], tr = [...src.matchAll(TRANSLATE_RE)];
+  if (rule.length !== 1) return { problem: `team injury: expected exactly 1 player.injure check, found ${rule.length}` };
+  if (tr.length !== 1) return { problem: `team injury: expected exactly 1 translator, found ${tr.length}` };
+  return { at: rule[0].index, code: injuryCode(rule[0][1], rule[0][2], tr[0][1]) };
+}
 export const INDEX_ANCHOR_RE = /<script type="module" crossorigin src="\/assets\/index-[^"]+\.js"><\/script>/g;
 export const PANEL_TAG = '<script type="module" src="/assets/wlf-mod.js"></script>';
 
@@ -247,6 +262,9 @@ export const MAIN_CHECKS = [
   // Logo preview (FINDINGS 9): the crest component's box and its drawn badge, which wlf-mod.js finds on the page.
   ['club crest box', 'wlf-crestbox', 'once'],
   ['club crest badge', '"wlf-crest__band"', 'once'],
+  // Team injury (FINDINGS 11): the editor's injure action (its list and day limit are found by injuryInsert) and the injury names.
+  ['player injure action', 'case"player.injure":', 'once'],
+  ['injury names', '"health.kind.hamstring":', 'some'],
 ];
 
 /** Checks every anchor in the main script. Returns a list of problems (empty when all good). */
@@ -258,6 +276,8 @@ export function mainProblems(src) {
     if (rule === 'once' ? n !== 1 : n < 1) problems.push(`${what}: expected ${rule === 'once' ? 'exactly 1' : 'at least 1'} of ${JSON.stringify(text.slice(0, 60))}, found ${n}`);
   }
   if (!/[A-Za-z$_][\w$]*=2e9,/.test(src)) problems.push('money cap 2e9 not found');
+  const injury = injuryInsert(src);
+  if (injury.problem) problems.push(injury.problem);
   return problems;
 }
 
@@ -269,6 +289,10 @@ export function patchMain(src) {
   let out = src;
   for (const [anchor, code] of REPLACEMENTS) out = out.replace(anchor, code);
   out = out.replace(STORE_ANCHOR, () => STORE_CODE + STORE_ANCHOR);
+  const injury = injuryInsert(out);
+  if (injury.problem) refuse(`main script: ${injury.problem}`);
+  out = out.slice(0, injury.at) + injury.code + out.slice(injury.at);
+  if (countOf(out, '__wlfModInjury=') !== 1) refuse('main script: patch did not apply as expected');
   for (const orig of ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
   for (const [, code] of REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
   if (countOf(out, STORE_CODE) !== 1) refuse('main script: patch did not apply as expected');
@@ -587,7 +611,8 @@ async function applyFromBackup({ game, p, config, header, exeOrig, integ, b, wor
   const problems = mainProblems(mainSrc);
   if (problems.length) refuse(`the game's code is not what the mod expects (${candidates[0]}):\n  - ${problems.join('\n  - ')}`);
   const editor = fs.readdirSync(assets).filter(f => /^WorldEditor-.*\.js$/.test(f));
-  if (editor.length !== 1 || !fs.readFileSync(path.join(assets, editor[0]), 'utf8').includes('kind:"player.set"')) refuse('editor screen (WorldEditor) not found as expected');
+  const editorSrc = editor.length === 1 ? fs.readFileSync(path.join(assets, editor[0]), 'utf8') : '';
+  if (!editorSrc.includes('kind:"player.set"') || !editorSrc.includes('kind:"player.injure"')) refuse('editor screen (WorldEditor) not found as expected');
   if (fs.existsSync(path.join(assets, 'wlf-mod.js'))) refuse('dist/assets/wlf-mod.js already exists in the archive');
   const indexFile = path.join(src, 'dist', 'index.html');
   fs.writeFileSync(mainFile, patchMain(mainSrc));

@@ -400,6 +400,7 @@ The same goes for 1 when cursing. Two open choices, kept as settings, are listed
 | 3 | `dist/index.html` | `<script type="module" crossorigin src="/assets/index-` (the line) | add `<script type="module" src="/assets/wlf-mod.js"></script>` after it | loads the panel |
 | 4 | new `dist/assets/wlf-mod.js` | — | the panel (7.6) | curse, bless, team curse, team bless, ca-ching |
 | 5 | `dist/assets/main-<hash>.js` | `static adoptLiveResult(a,t,o){` | wrapper (section 10, added in 1.1.0) | inbox marked read after a match |
+| 6 | same file | the editor's injure check and the translator (found by shape) | one line exposing the injury list, limit and names (section 11, 1.1.0) | team injury |
 
 The patcher also requires `static nextUserMatch(`, `case"club.squad":` and `case"club.cash":` to be present, and checks that
 `kind:"player.set"` and `"lastName"` still appear in `WorldEditor-<hash>.js`. If any check fails, it stops and changes nothing.
@@ -599,3 +600,76 @@ loaded, or after an hour. It never runs in a shared career (`sharedClock`). It w
 
 The patcher also checks that `markInboxMessagesRead`, `markAllInboxMessagesRead`, `peekPreWalkStop`, `slicing`, `sharedClock` and
 the decision kinds above are present. If any is missing, `apply` stops and changes nothing.
+
+## 11. Team injury: the editor's injure action, and what a club with no fit players does (added for 1.1.0)
+
+Read from game version 1.4.0-6.
+
+**The editor (World Editor → Player → Condition → "Deeds"):** an **Injury** dropdown (`ledit.player.field.injury`), a **Time out
+(days)** number box (`ledit.player.field.injuryDays`) and an **Injure** button (`ledit.player.injure`, note "The chosen injury, for
+the chosen days"). The dropdown lists the main script's injury array in order, each named by the translator as
+`health.kind.<id>`; the box is a plain number field from **1** to the main script's limit, **210**, with no presets and the same
+limit for every injury. It starts at **hamstring, 14 days**. The button sends:
+
+```
+{ kind: "player.injure", id: <player id>, injury: <id>, days: <whole number> }
+```
+
+| id | English name |
+|---|---|
+| `hamstring` | Hamstring injury |
+| `adductor` | Groin injury |
+| `quadriceps` | Quadriceps injury |
+| `calf` | Calf injury |
+| `ankle` | Ankle injury |
+| `knee` | Knee injury |
+| `foot` | Foot injury |
+| `back` | Back injury |
+| `shoulder` | Shoulder injury |
+| `concussion` | Concussion |
+
+**The action** (`liveEdit` → the player editor): it finds the player in any club's `playersMap`, or among free agents. It refuses an
+injury not in the list (`ledit.error.value`, field injury) or days that aren't a whole number from 1 to 210 (field injuryDays).
+Otherwise it **always succeeds**: `injuredWeeks = ceil(days / 7)`, `injury = { type, until: today + days, weeksRemaining, days }`,
+and `lastRecoveryDate` moves to today if it was earlier. **An existing injury is simply replaced** (new type, new length counted
+from today, even if shorter). No player is refused for who they are; `liveEdit`'s usual blocks apply (no career, shared career,
+a match on). Each injure counts as an edit (the career's "edited" mark).
+
+**What the mod adds:** the patcher finds the action's check by its shape
+(`function X(e,a,t){return LIST.includes(a.injury)?R(a.days,[1,MAX])…`, exactly once) and the translator by the start of its body
+(`function T(e,a,t=LANG){const o=…(t),n=t==="tr"?`, exactly once), and puts one line just before the action's function, at the top
+level of the main script:
+
+```
+globalThis.__wlfModInjury={kinds:()=>LIST,maxDays:()=>MAX,label:k=>T("health.kind."+k)};
+```
+
+So the panel reads the game's live list, limit and names (in the game's language); nothing is copied. The panel's **Team injure**
+sends the same action for every player in `playersMap[club]` (the first team). If the line is missing or returns something
+unexpected, the panel shows "Team injury isn't available" and the rest works. If the shapes aren't found, `apply` refuses.
+
+**Undo in the game:** World Editor → **Club** → choose the club in the **Club** box (any club) → **Rivals & Squad** → **Whole
+squad** → **Heal everyone** (`club.squad`, deed `heal`: clears `injury` and `injuredWeeks` for every first-team player).
+
+**A club with fewer than 11 fit players** (`ensureEleven`, run by `matchSides` for **both** clubs of **every** match: AI rounds,
+his live match, instant results): if fewer than 11 players are available (not injured, suspended, away on national duty, without a
+work permit or unregistered for that competition) or none is a goalkeeper, it fills the gaps until there are 11 with at least one
+goalkeeper, choosing by position and rating, from:
+
+1. the club's **reserve side** (moved into the first team's `playersMap`, flagged `emergencyCallup`);
+2. its **academy and youth sides**, age 16 or more (signed to the first team with a contract and wage);
+3. **new players** made for the purpose (age 17–18, signed the same way, logged as a youth transfer "MATCH_SHORT").
+
+Source 3 has no limit, so a match can always be played. Nothing sends these players back: they **stay in the first team** (the
+`emergencyCallup` flag only matters for registration and is cleared at the next registration window or transfer). For **his** club
+the game writes "Emergency call-up from <side>" and "Emergency call-up from the academy" (high priority), and leaves injured
+players out of his lineup by itself ("Suspended or injured players were left out for this match; the pitch shows who will play").
+
+**His own club and the match-day boost:** the mod's match-day reset (section 4 and the README) sends `club.squad` heal for his
+club when the calendar lands on his match day, when a career loads on a match day, and at match setup. It has no switch, so an
+injury given to his own first team ends on his next match day and never makes anyone miss a match. The panel says so in the
+confirm step. His reserve or youth sides are separate clubs and are not healed by it.
+
+| # | File | Anchor | Change |
+|---|---|---|---|
+| 6 | `dist/assets/main-<hash>.js` | the injure check and the translator, found by shape (exactly once each) | one line before the injure check's function, as above |

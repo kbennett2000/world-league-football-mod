@@ -1,4 +1,4 @@
-// Real-browser proof of the logo preview: headless Chrome (a fresh, throwaway profile), a page whose crests are shaped like the game's
+// Real-browser proof of the logo preview (and the panel's team injury row): headless Chrome (a fresh, throwaway profile), a page whose crests are shaped like the game's
 // crest component (docs/developers/FINDINGS.md 9; no game code or pictures, the logos are made here), and the real src/wlf-mod.js.
 // The mouse is moved by Chrome's own input (DevTools protocol), so hovering, hit-testing, clicks and focus are the browser's.
 //   node tests/browser-logo.mjs            (CHROME=/path/to/chrome to choose the browser; skips when none is found;
@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { injuryCode } from '../src/patcher.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROMES = [process.env.CHROME, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
@@ -168,6 +169,49 @@ try {
   await mouse(5, 790); await sleep(50); await mouse(x, y); await sleep(350);
   check((await preview())?.natural === 512, 'switched back on, it works again');
   check(await js(`document.querySelectorAll('[id^="wlfm"]').length >= 2`), 'the mod panel is on the page alongside it');
+
+  // 7. the panel's team injury row, in a real page: a stand-in store, and the injury source made by the patcher's own line
+  await js(`(() => {
+    const list = ['hamstring','adductor','quadriceps','calf','ankle','knee','foot','back','shoulder','concussion'], max = 210;
+    const names = { hamstring: 'Hamstring injury', adductor: 'Groin injury', knee: 'Knee injury', concussion: 'Concussion' };
+    const tr = k => names[k.replace('health.kind.', '')] ?? k;
+    ${injuryCode('list', 'max', 'tr')}
+    const calls = []; window.injureCalls = calls;
+    globalThis.__wlfModStore = { state: { userTeamId: 'me', teams: [{ id: 'me', name: 'Home Town', budget: 1 }, { id: 'ai', name: 'Rivals City', budget: 1 }],
+        playersMap: { me: [{ id: 'm1', name: 'Mine One' }], ai: [{ id: 'a1', name: 'Fit One' }, { id: 'a2', name: 'Hurt Two', injuredWeeks: 2, injury: { type: 'knee' } }, { id: 'a3', name: 'Fit Three' }] }, freeAgents: [] },
+      liveEditStatus: () => ({ block: null, mark: { count: 1 } }), nextUserMatch: () => ({ id: 'f', date: '2030-04-02', played: false }),
+      liveEdit: a => { calls.push(a); return { success: true }; } };
+  })()`);
+  const type = (id, value) => js(`(() => { const el = document.getElementById(${JSON.stringify(id)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const pick = name => js(`[...document.querySelectorAll('#wlfm li')].find(li => li.textContent.includes(${JSON.stringify(name)})).click()`);
+  const button = label => js(`[...document.querySelectorAll('#wlfm button')].find(b => b.textContent === ${JSON.stringify(label)})?.click() ?? 'missing'`);
+  const confirmText = () => js(`document.querySelector('#wlfm .box .warn')?.textContent ?? ''`);
+  await js(`document.getElementById('wlfm-toggle').click()`);
+  await type('wlfm-cq', 'Rivals'); await pick('Rivals City');
+  const row = await js(`(() => { const s = document.getElementById('wlfm-ik'), d = document.getElementById('wlfm-id');
+    return s && d ? { options: [...s.options].map(o => o.value + '=' + o.textContent), chosen: s.value, min: d.min, max: d.max, days: d.value, buttons: [...document.querySelectorAll('#wlfm button')].map(b => b.textContent) } : null; })()`);
+  check(row?.options.length === 10 && row.options[0] === 'hamstring=Hamstring injury' && row.options[1] === 'adductor=Groin injury' && row.options[3] === 'calf=Calf',
+    'team injury: the dropdown lists the game\'s 10 injuries, in its order, with its names', row?.options.join(', '));
+  check(row?.chosen === 'hamstring' && row.days === '14' && row.min === '1' && row.max === '210', 'starts at hamstring, 14 days, box limited 1-210 (as the game editor)', JSON.stringify(row && [row.chosen, row.days, row.min, row.max]));
+  check(['Team curse', 'Team bless', 'Team injure'].every(b => row?.buttons.includes(b)), 'Team injure sits with Team bless and Team curse');
+  await type('wlfm-ik', 'knee'); await type('wlfm-id', '211'); await button('Team injure');
+  check((await js(`document.querySelector('#wlfm .log')?.textContent ?? ''`)).includes('from 1 to 210') && (await js('window.injureCalls.length')) === 0, 'a time out of 211 days is refused, nothing sent');
+  await type('wlfm-id', '21'); await button('Team injure');
+  const ask1 = await confirmText();
+  check(/injure all 3 players of Rivals City/.test(ask1) && /Injury: Knee injury\. Time out: 21 days\./.test(ask1) && /1 of them is already injured: as in the game's editor, their injury is replaced/.test(ask1) && !/This is your club/.test(ask1),
+    'confirm names the club, the number of players, the injury and the time out (and the one already injured)', ask1.replace(/\n/g, ' | '));
+  await button('Yes, do it');
+  const sent = await js('JSON.stringify(window.injureCalls)');
+  check(sent === JSON.stringify(['a1', 'a2', 'a3'].map(id => ({ kind: 'player.injure', id, injury: 'knee', days: 21 }))), 'Yes sends one player.injure per player, as the game editor does', sent);
+  check((await js(`document.querySelector('#wlfm .log')?.textContent ?? ''`)).startsWith('Rivals City: 3 of 3 players injured (Knee injury, 21 days)'), 'the result list');
+  await type('wlfm-cq', 'Home'); await pick('Home Town');
+  check((await js(`document.getElementById('wlfm-ik').value + '/' + document.getElementById('wlfm-id').value`)) === 'knee/21', 'the last injury and time out picked are remembered');
+  await button('Team injure');
+  check(/This is your club: the mod's match-day boost heals every injury in your squad on your next match day \(2030-04-02\)/.test(await confirmText()), 'for his own club the confirm says the match-day boost will undo it');
+  await button('Cancel');
+  await js(`delete globalThis.__wlfModInjury`); await type('wlfm-cq', 'Rivals'); await pick('Rivals City');
+  const without = await js(`({ note: [...document.querySelectorAll('#wlfm .muted')].some(e => e.textContent.startsWith("Team injury isn't available")), select: !!document.getElementById('wlfm-ik'), bless: [...document.querySelectorAll('#wlfm button')].some(b => b.textContent === 'Team bless') })`);
+  check(without.note && !without.select && without.bless, 'without the game\'s list: a short note instead of the row, the rest of the panel unchanged', JSON.stringify(without));
 } catch (e) {
   check(false, 'browser run', e.stack || e.message);
 } finally {

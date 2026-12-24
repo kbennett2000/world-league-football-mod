@@ -58,6 +58,30 @@ game only lets the editor change this player's rating, potential, weak foot, for
 
 You can also click any player in the club's list to bless or curse just that player.
 
+## Injure a whole club
+
+In the same club box, under **Team bless**, there's a row for injuring the whole team:
+
+1. Choose the **injury** in the list. It's the same list the game's editor offers (hamstring, groin, quadriceps, calf, ankle,
+   knee, foot, back, shoulder, concussion).
+2. Type the **time out** in days in the small box next to it: a whole number from 1 to 210, as in the game's editor. It starts at
+   14 days.
+3. Click **Team injure**. The question names the club, how many players, the injury and the time out, and how many are already
+   injured. Click **Yes, do it**.
+
+Every first-team player of that club gets that injury. A player who was already injured gets the new injury in place of the old
+one (the game's editor does the same). The **Result** box shows how many were injured, and any player the game refused. The panel
+remembers the injury and time out you last chose until you close the game.
+
+If you choose **your own club**, the question also tells you that the mod's match-day boost will heal everyone on your next match
+day.
+
+**To undo it:** in the game's **Editor**, open **Club**, pick the club at the top, go to **Rivals & Squad** and click
+**Heal everyone**.
+
+If the panel shows "Team injury isn't available" instead of the row, the game has changed after an update; everything else in the
+panel still works.
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three

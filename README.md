@@ -13,6 +13,7 @@ top up the club's bank account whenever you like.
 - **Full-size club logos**: point at any club's logo and it shows full size beside the mouse (you can turn this off).
 - **Bless and curse**: send any player's ratings to the maximum or the minimum, and give them a new last name.
 - **Team bless and team curse**: the same for a whole club at once.
+- **Team injure**: injure a whole club at once, with the injury and the time out you choose, just like the game's editor does for one player.
 - **Ca-ching**: your club's money goes to €2,000,000,000.
 - **Survives game updates**: once set up, the mod puts itself back each time the game updates.
 

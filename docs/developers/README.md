@@ -30,6 +30,9 @@ A mod for World League Football (Steam app 5484940), for Windows 10/11 and Linux
   - **Curse / Bless** a player: new last name, and rating, potential, all 24 abilities and 9 components, weak foot and form set to
     the minimum or maximum. Reputation and aggression follow the settings below.
   - **Team curse / Team bless**: the same for every first-team player of a club.
+  - **Team injure**: the game editor's `player.injure` (an injury from the game's own list, 1–210 days) for every first-team player
+    of a club, any club. Details, what the game does when a club has no fit players, and how to undo it:
+    [FINDINGS.md section 11](FINDINGS.md#11-team-injury-the-editors-injure-action-and-what-a-club-with-no-fit-players-does-added-for-110).
   - **Ca-ching**: your club's money set to €2,000,000,000 (the game editor's maximum).
 - **After each match of yours** (on by default, `inboxAfterMatch`) it marks your inbox read with the game's own action, so
   **Continue** isn't held by unread messages. Letters that need a decision stay unread, and messages that arrive later in the same
@@ -70,7 +73,7 @@ npm run build                  # dist/wlf-mod-<version>-windows-x64.zip and -lin
 node tools/build.mjs win-x64   # one program only (win-x64 or linux-x64)
 node tests/check-build.mjs     # checks the built zips and programs
 node tests/e2e-program.mjs     # the built program for this OS, end to end, on a synthetic game in fake Steam setups
-node tests/browser-logo.mjs    # the logo preview in real headless Chrome (CHROME=… to choose; skips if none is found)
+node tests/browser-logo.mjs    # the logo preview and the team injury row in real headless Chrome (CHROME=… to choose; skips if none)
 npm start                      # the program from source (same as the menu)
 ```
 

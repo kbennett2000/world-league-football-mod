@@ -19,7 +19,7 @@ The mod's changes count as edits:
 
 - **The automatic match-day boost counts too.** With the mod installed, the first match day where it changes anything (an injury
   healed, energy topped up…) marks that career as edited. **It does this in every career you play while the mod is installed.**
-- The panel's buttons (bless, curse, team bless, team curse, Ca-ching) count as well. The panel warns you before the first one
+- The panel's buttons (bless, curse, team bless, team curse, team injure, Ca-ching) count as well. The panel warns you before the first one
   in a career that isn't marked yet.
 - Turning off the pre-match bless doesn't stop the match-day boost.
 - Marking your inbox read after a match is **not** an edit: it is the same as clicking **Mark all read** yourself. The

@@ -83,6 +83,41 @@ async function brokenFixture(name, from, to) {
   return d;
 }
 
+// Team injury on the real game code: the line the patcher adds names the same list and day limit the game's editor offers in its
+// injury dropdown and days box, every injury has an English name, and the shipped panel builds its row and its actions from them.
+async function shippedInjury(panelFile, origMain, patchedMain, editor) {
+  const ins = P.injuryInsert(origMain);
+  const m = ins.code?.match(/kinds:\(\)=>([\w$]+),maxDays:\(\)=>([\w$]+),label:k=>([\w$]+)\(/);
+  check(!!m && patchedMain.includes(ins.code), 'team injury: the patched main script has the injury line', ins.code ?? ins.problem);
+  if (!m) return;
+  const [, list, max] = m;
+  // the values, read from the game's own definitions (for the report)
+  const kinds = JSON.parse(origMain.match(new RegExp(`[,;]${list.replace('$', '\\$')}=(\\[[^\\]]*\\])`))?.[1] ?? 'null');
+  const maxDays = Number(origMain.match(new RegExp(`[,;]${max.replace('$', '\\$')}=(\\d+)[,;]`))?.[1]);
+  check(Array.isArray(kinds) && kinds.length > 0 && Number.isInteger(maxDays), 'team injury: the game\'s list and longest time out', `${kinds?.join(', ')}; 1-${maxDays} days`);
+  // the editor screen uses the same two values (exported from the main script under another name, imported by the editor)
+  const exports = Object.fromEntries([...origMain.matchAll(/([\w$]+) as ([\w$]+)/g)].map(x => [x[1], x[2]]));
+  const imported = name => editor.match(new RegExp(`\\b${exports[name]?.replace('$', '\\$')} as ([\\w$]+)`))?.[1];
+  const L = imported(list), M = imported(max);
+  check(!!L && !!M && editor.includes(`options:${L}.map(`) && new RegExp(`min:1,max:${M.replace('$', '\\$')},onChange`).test(editor) && editor.includes('kind:"player.injure",id:'),
+    'team injury: the game editor\'s injury dropdown and days box use these same two values', `${list}→${L}, ${max}→${M}`);
+  const names = Object.fromEntries(kinds.map(k => [k, origMain.match(new RegExp(`"health\\.kind\\.${k}":"([^"]*)"`))?.[1]]));
+  check(kinds.every(k => names[k]), 'team injury: every injury has an English name in the game', kinds.map(k => `${k}="${names[k]}"`).join(', '));
+  // the shipped panel, given these values the way the patched script hands them over
+  globalThis.__WLF_MOD_TEST__ = true;
+  const panel = await import(`${pathToFileURL(panelFile).href}?e2e-injury`);
+  const target = {};
+  new Function('L', 'M', 'T', 'globalThis', P.injuryCode('L', 'M', 'T'))(kinds, maxDays, k => names[k.replace('health.kind.', '')] ?? k, target);
+  const rules = panel.injuryRules(target.__wlfModInjury);
+  check(rules.ok && rules.maxDays === maxDays && rules.kinds.map(k => k.label).join() === kinds.map(k => names[k]).join(), 'shipped panel: the dropdown offers the game\'s injuries with the game\'s names');
+  const calls = [], S = { state: { userTeamId: 'me', teams: [{ id: 'ai', name: 'AI' }], playersMap: { ai: [{ id: 'x1', name: 'A' }, { id: 'x2', name: 'B', injuredWeeks: 3 }] } },
+    liveEditStatus: () => ({ block: null }), liveEdit: a => (calls.push(a), a.id === 'x2' ? { success: false, key: 'ledit.error.value' } : { success: true }) };
+  const r = panel.runTeamInjury(S, 'ai', kinds.at(-1), maxDays, rules);
+  check(JSON.stringify(calls) === JSON.stringify(['x1', 'x2'].map(id => ({ kind: 'player.injure', id, injury: kinds.at(-1), days: maxDays }))) && r.done === 1 && r.failed === 1,
+    'shipped panel: one player.injure per player, a refusal doesn\'t stop the rest', r.lines.join(' | '));
+  check(panel.checkDays(maxDays + 1, maxDays).ok === false && panel.checkDays(0, maxDays).ok === false, 'shipped panel: a time out outside 1-' + maxDays + ' is refused');
+}
+
 // After a match: the adoptLiveResult wrapper exactly as it is in the patched main script, on a stand-in store whose inbox actions
 // behave as the game's, with the shipped wlf-mod.js registered the way the page registers it (real timers, default settings).
 async function shippedAfterMatch(panelFile, patchedMain) {
@@ -272,10 +307,11 @@ async function main() {
     check(s.status === 0, `(2) syntax check: ${f === 'main.mjs' ? `patched ${mainName}` : f === 'original-main.mjs' ? `original ${mainName} (control)` : 'wlf-mod.js'}`, s.stderr.trim());
   }
   const patchedMain = fs.readFileSync(path.join(chk, 'main.mjs'), 'utf8'), origMain = fs.readFileSync(path.join(chk, 'original-main.mjs'), 'utf8');
-  let undone = patchedMain.replace(P.STORE_CODE, '');
+  const injuryLine = P.injuryInsert(origMain).code;
+  let undone = patchedMain.replace(P.STORE_CODE, '').replace(injuryLine, '');
   for (const [anchor, code] of P.REPLACEMENTS) undone = undone.replace(code(), () => anchor);
-  check(patchedMain.length - origMain.length === P.REPLACEMENTS.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length)
-    && undone === origMain, '(2) the main script differs from the original only by the store exposure and the four wrapped functions (prepare, advance, load, after match)');
+  check(patchedMain.length - origMain.length === P.REPLACEMENTS.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length)
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line and the four wrapped functions (prepare, advance, load, after match)');
   const idx = asar.extractFile(A.asar, 'dist/index.html').toString('utf8'), idxOrig = asar.extractFile(orig.asar, 'dist/index.html').toString('utf8');
   check(idx.replace(`\n    ${P.PANEL_TAG}`, '') === idxOrig && idx.includes(P.PANEL_TAG), 'index.html differs only by the panel script tag');
   const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
@@ -285,6 +321,8 @@ async function main() {
   check(patchedMain.includes(P.AFTER_MATCH_CODE) && panel.includes('installAfterMatch(globalThis') && panel.includes('installLogoPreview({ doc: document'),
     'the shipped hook calls the after-match inbox step; the shipped panel registers it and puts the logo preview on the page');
   await shippedAfterMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);
+  const editorPath = [...P.walkHeader(P.readHeader(orig.asar).json)].map(([p]) => p).find(p => /^dist\/assets\/WorldEditor-[^/]*\.js$/.test(p));
+  await shippedInjury(path.join(chk, 'wlf-mod.mjs'), origMain, patchedMain, asar.extractFile(orig.asar, editorPath).toString('utf8'));
   const browser = spawnSync(process.execPath, [path.join(P.PROJECT, 'tests', 'browser-logo.mjs')], { encoding: 'utf8', env: { ...process.env, WLF_MOD_PANEL: path.join(chk, 'wlf-mod.mjs') }, timeout: 120000 });
   const bLines = `${browser.stdout}`.trim().split('\n');
   check(browser.status === 0 && /all passed|^SKIP/m.test(browser.stdout), 'the shipped wlf-mod.js in a real browser (tests/browser-logo.mjs): logo preview', bLines.filter(l => /^(PASS|FAIL|SKIP)/.test(l)).length + ' checks, ' + (bLines.find(l => /^FAIL|SKIP/.test(l)) ?? 'all passed'));
@@ -325,6 +363,7 @@ async function main() {
     ['game-b3', P.ADVANCE_ANCHOR, 'static*advanceCalendarToParts(a,t=!1){', /calendar advance anchor: expected exactly 1/],
     ['game-b4', P.AFTER_MATCH_ANCHOR, 'static adoptLiveResults(a,t,o){', /after-match anchor: expected exactly 1/],
     ['game-b5', 'wlf-crestbox', 'wlf-crestframe', /club crest box: expected exactly 1/],
+    ['game-b6', '.includes(a.injury)?', '.has(a.injury)?', /team injury: expected exactly 1 player.injure check, found 0/],
   ]) {
     const B = await brokenFixture(name, from, to);
     const b0 = await shaPair(B);

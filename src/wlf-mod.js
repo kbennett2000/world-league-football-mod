@@ -324,6 +324,87 @@ export function runCaching(store, config = BUILT_IN_CONFIG) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
+// Team injury: the game editor's player.injure action for every first-team player of a club. The injuries, the longest time out and
+// the injury names come from the game itself (globalThis.__wlfModInjury, put there by the patched main script: FINDINGS 11).
+
+/** The game editor's starting choice (its injury dropdown and days box start here). */
+export const INJURY_START = { kind: 'hamstring', days: 14 };
+
+const plainKind = k => k.charAt(0).toUpperCase() + k.slice(1).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+
+/** The game's injuries and day limit: {ok, kinds: [{id, label}], maxDays} or {ok: false, error}. Never throws. */
+export function injuryRules(source = globalThis.__wlfModInjury) {
+  const fail = why => ({ ok: false, error: `Team injury isn't available: ${why}.` });
+  try {
+    if (!source || typeof source.kinds !== 'function' || typeof source.maxDays !== 'function') return fail('the game\'s injury list was not found');
+    const list = source.kinds(), maxDays = source.maxDays();
+    if (!Array.isArray(list) || !list.length || !list.every(k => typeof k === 'string' && /^[A-Za-z][\w-]*$/.test(k)) || new Set(list).size !== list.length) {
+      return fail('the game\'s injury list is not what the mod expects');
+    }
+    if (!Number.isInteger(maxDays) || maxDays < 1) return fail('the game\'s longest injury is not what the mod expects');
+    const kinds = list.map(id => {
+      let label;
+      try { label = typeof source.label === 'function' ? source.label(id) : undefined; } catch { label = undefined; }
+      const good = typeof label === 'string' && label.trim() && !label.startsWith('health.kind.');
+      return { id, label: good ? label.trim() : plainKind(id) };
+    });
+    return { ok: true, kinds, maxDays };
+  } catch (e) {
+    return fail(`error ${String(e?.message ?? e).slice(0, 200)}`);
+  }
+}
+
+/** A time out in days, as the game editor allows it: a whole number from 1 to maxDays. */
+export function checkDays(value, maxDays) {
+  const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(n) || n < 1 || n > maxDays) return { ok: false, error: `Time out must be a whole number of days from 1 to ${maxDays}.` };
+  return { ok: true, days: n };
+}
+
+/** The game editor's injure action for one player (an existing injury is replaced by this one, as in the editor). */
+export function injurePayload(player, injury, days) {
+  return { kind: 'player.injure', id: player.id, injury, days };
+}
+
+export const isInjured = p => !!(p?.injury || p?.injuredWeeks);
+
+/** For the confirm step: a note when the club is the user's own, whose match-day boost heals every injury on the next match day. */
+export function ownClubNote(store, clubId) {
+  const state = store?.state;
+  if (!state || clubId !== state.userTeamId) return '';
+  let next;
+  try { next = typeof store.nextUserMatch === 'function' ? store.nextUserMatch() : undefined; } catch { next = undefined; }
+  const when = next && !next.played && next.date ? ` (${next.date})` : '';
+  return `\nThis is your club: the mod's match-day boost heals every injury in your squad on your next match day${when}, so this injury ends then and won't make anyone miss a match.`;
+}
+
+/** Injure every first-team player of a club. Returns {ok, done, failed, lines}. */
+export function runTeamInjury(store, teamId, injury, days, rules = injuryRules()) {
+  const block = blockReason(store);
+  if (block) return { ok: false, done: 0, failed: 0, lines: [block] };
+  if (!rules.ok) return { ok: false, done: 0, failed: 0, lines: [rules.error] };
+  const state = store.state;
+  const club = (state.teams ?? []).find(t => t.id === teamId);
+  if (!club) return { ok: false, done: 0, failed: 0, lines: ['Club not found.'] };
+  const kind = rules.kinds.find(k => k.id === injury);
+  if (!kind) return { ok: false, done: 0, failed: 0, lines: [`"${injury}" is not one of the game's injuries.`] };
+  const d = checkDays(days, rules.maxDays);
+  if (!d.ok) return { ok: false, done: 0, failed: 0, lines: [d.error] };
+  const players = [...(state.playersMap?.[teamId] ?? [])];
+  const lines = [];
+  let done = 0, failed = 0, replaced = 0;
+  for (const p of players) {
+    const was = isInjured(p);
+    const result = safeEdit(store, injurePayload(p, kind.id, d.days));
+    if (result?.success) { done++; if (was) replaced++; }
+    else { failed++; lines.push(`${p.name}: ${describeResult(result)}`); }
+  }
+  lines.unshift(`${club.name}: ${done} of ${players.length} players injured (${kind.label}, ${d.days} days)`
+    + (replaced ? `; ${replaced} already injured had their injury replaced by this one` : '') + (failed ? `, ${failed} failed` : '') + '.');
+  return { ok: failed === 0, done, failed, lines };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
 // Settings (the two default last names, bless and curse aggression, and the on/off switches), kept under one key in the game's
 // localStorage
 
@@ -747,6 +828,8 @@ function mountPanel(config) {
   const ui = { open: false, playerQuery: '', clubQuery: '', playerId: null, clubId: null, confirm: null, lines: [], settingsMsg: '' };
   let names = loadSettings(storage, config);
   let curseName = names.curseLastName, blessName = names.blessLastName;
+  // The last injury and time out picked (kept while the game is open, like the game editor's own boxes).
+  const injuryPick = { kind: INJURY_START.kind, days: String(INJURY_START.days) };
 
   const style = doc.createElement('style');
   style.textContent = `
@@ -762,7 +845,9 @@ function mountPanel(config) {
 #wlfm button{font:inherit;border-radius:6px;border:1px solid #415066;background:#1f2835;color:#e8edf3;padding:5px 10px;cursor:pointer}
 #wlfm button:hover{background:#2a3646}
 #wlfm button.bless{border-color:#2f7a4f;background:#173524}#wlfm button.curse{border-color:#8a3a3a;background:#3a1818}
-#wlfm button.cash{border-color:#9a7b2a;background:#3a2f12}
+#wlfm button.cash{border-color:#9a7b2a;background:#3a2f12}#wlfm button.injure{border-color:#8a5a2a;background:#33220f}
+#wlfm select{flex:1;background:#0b0e12;color:#e8edf3;border:1px solid #39424f;border-radius:6px;padding:5px 6px;font:inherit}
+#wlfm input.days{flex:none;width:64px}
 #wlfm .row{display:flex;gap:6px;align-items:center;margin:4px 0}#wlfm .row input{flex:1}
 #wlfm ul{list-style:none;margin:4px 0;padding:0;max-height:220px;overflow:auto;border:1px solid #262e39;border-radius:6px}
 #wlfm li{padding:4px 8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}#wlfm li:hover,#wlfm li.on{background:#223042}
@@ -823,6 +908,33 @@ function mountPanel(config) {
   const field = (id, value, oninput, placeholder = '') => {
     const el = h('input', { id, value, placeholder, oninput: e => { oninput(e.target.value); pendingFocus = { id, pos: e.target.selectionStart }; render(); } });
     return el;
+  };
+
+  // Team injury row in the club box: the game's own injuries, a time out in days, and the button. If the game's list can't be read,
+  // a short note replaces the row and the rest of the panel works as before.
+  const injuryRow = (club, players) => {
+    const rules = injuryRules();
+    if (!rules.ok) return h('div', { class: 'muted' }, rules.error);
+    if (!rules.kinds.some(k => k.id === injuryPick.kind)) injuryPick.kind = rules.kinds.some(k => k.id === INJURY_START.kind) ? INJURY_START.kind : rules.kinds[0].id;
+    const select = h('select', { id: 'wlfm-ik', title: 'Injury', onchange: e => { injuryPick.kind = e.target.value; } },
+      rules.kinds.map(k => h('option', { value: k.id, ...(k.id === injuryPick.kind ? { selected: 'selected' } : {}) }, k.label)));
+    const days = h('input', { id: 'wlfm-id', class: 'days', type: 'number', min: 1, max: rules.maxDays, step: 1, value: injuryPick.days,
+      title: `Time out (days, 1-${rules.maxDays})`, oninput: e => { injuryPick.days = e.target.value; } });
+    return h('div', {},
+      h('div', { class: 'row' }, select, days, h('span', { class: 'muted' }, 'days'), h('button', { class: 'injure', onclick: () => {
+        const now = injuryRules();
+        if (!now.ok) return report({ lines: [now.error] });
+        const kind = now.kinds.find(k => k.id === injuryPick.kind);
+        const d = checkDays(injuryPick.days, now.maxDays);
+        if (!kind) return report({ lines: [`"${injuryPick.kind}" is not one of the game's injuries.`] });
+        if (!d.ok) return report({ lines: [d.error] });
+        const hurt = players.filter(isInjured).length;
+        ask(`Team injure: injure all ${players.length} players of ${club.name}?\nInjury: ${kind.label}. Time out: ${d.days} days.`
+          + (hurt ? `\n${hurt} of them ${hurt === 1 ? 'is' : 'are'} already injured: as in the game's editor, their injury is replaced by this one (new injury, ${d.days} days from today).` : '')
+          + ownClubNote(store(), club.id) + firstEditWarning(),
+        () => runTeamInjury(store(), club.id, kind.id, d.days, injuryRules()));
+      } }, 'Team injure')),
+      h('div', { class: 'muted' }, `Time out 1-${rules.maxDays} days, as in the game's editor. To undo: the game's Editor, Club, Rivals & Squad, Heal everyone.`));
   };
 
   function render() {
@@ -897,6 +1009,7 @@ function mountPanel(config) {
           const c = checkLastName(blessName); if (!c.ok) return report({ lines: [c.error] });
           ask(`Team bless: bless all ${players.length} players of ${club.name} (last name "${c.lastName}", aggression ${names.blessAggression})?${firstEditWarning()}`, () => runTeam(store(), club.id, 'bless', blessName, effectiveConfig(config, names)));
         } }, 'Team bless')),
+        injuryRow(club, players),
         h('ul', {}, players.map(p => h('li', { class: p.id === ui.playerId ? 'on' : '', onclick: () => { ui.playerId = p.id; render(); } },
           h('span', {}, p.name), h('span', { class: 'muted' }, `${p.position ?? ''} · ${p.rating ?? ''}`))))));
     }

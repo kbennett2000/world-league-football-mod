@@ -85,6 +85,12 @@ clean separation.
    final contract offer), and **Continue** works straight away. Nothing was answered or deleted. The game's log has one line like
    `[wlf-mod] inbox after match <fixture>: 6 marked read`. Untick **Mark my inbox read after each match** and play another: the
    messages stay unread.
+8. **Team injury (1.1.0):** in the panel, find an AI club, choose an injury and a time out, click **Team injure** and confirm. In
+   the game, that club's players show the injury and return date; one who was injured before shows the new one. Play on until
+   that club has a match: the game fills its team from reserves, the academy or new young players, the match is played, and those
+   players are still in its squad afterwards. Then undo with the Editor: **Club** → pick the club → **Rivals & Squad** → **Heal
+   everyone**. Optionally injure your own club: the panel warns, and your next match day heals everyone (`[advance]` line with
+   "heal ok").
 
 ## The standalone program (wlf-mod / wlf-mod.exe)
 
@@ -107,11 +113,12 @@ clean separation.
 
 ## What's proven, and what isn't
 
-### 1.1.0: full-size logos and inbox after a match
+### 1.1.0: full-size logos, inbox after a match, team injury
 
 Proven on this computer without the game running (2026-12-23):
 
-- **Unit tests 100, 94 pass, 0 fail** (6 Windows-only skipped). New: `tests/inbox.test.mjs` and `tests/logo.test.mjs`.
+- **Unit tests 109, 103 pass, 0 fail** (6 Windows-only skipped). New: `tests/inbox.test.mjs`, `tests/logo.test.mjs` and
+  `tests/injury.test.mjs`.
   - **Inbox:** the patched `adoptLiveResult` on a stub store with the game's mark-read action: marks everything up to the match
     day with one save and one log line, changing only `read`; messages arriving later in the same processing; waiting while the
     round is still processed; decision letters left unread and named in the log (and marked once answered); future-dated letters
@@ -122,19 +129,32 @@ Proven on this computer without the game running (2026-12-23):
     edges; the badge at 512 with its colours copied; crests added after start; never stuck (crest removed or moved, click, Escape,
     window blur, page hidden, switch off, leaving before the pause, moving to the next crest, uninstall); a 5,000-row table adds no
     listeners per row and 20,000 events take under 1 s; pictures still loading and broken ones.
-- **Real browser, 20/20** (`node tests/browser-logo.mjs`, headless Chrome, also in CI): a 512 logo shown at 512 × 512 beside the
+  - **Team injury** (2026-12-24): against a stand-in store whose `player.injure` behaves as the game's: exactly one
+    `{kind:"player.injure", id, injury, days}` per first-team player; the list, limit and names taken from the patcher's own
+    exposure line (a changed list is followed); time outs 1 and 210 accepted, 0, 211, 1.5, text and blanks refused with nothing
+    sent; an unknown injury refused; already injured players get the new injury (replaced, counted in the result); one player
+    refused and one throwing never stop the rest; the own-club note with the next match date; a missing, empty, duplicated or
+    malformed list, a bad limit, or a throwing source reported as "Team injury isn't available" without breaking team bless; the
+    patcher finds the list, limit and translator by shape and refuses when they change or appear twice.
+- **Real browser, 30/30** (`node tests/browser-logo.mjs`, headless Chrome, also in CI). Team injury in the real panel: the dropdown
+  lists the 10 injuries in the game's order with its names, starts at hamstring / 14 days, the box is limited to 1–210; 211 is
+  refused; the confirm names the club, the players, the injury, the time out and the one already injured; Yes sends one
+  `player.injure` each; the last pick is remembered; his own club's confirm mentions the match-day boost; without the game's list
+  the row becomes a note and Team bless still works. Logo preview: a 512 logo shown at 512 × 512 beside the
   cursor; focus kept; the element under the preview still gets the click; a 2048 logo shrunk to fit inside the window; the badge
   drawn as vector at 512 with matching fills; a crest added later works and removing it hides the preview; one preview element;
   no listeners on table images; about 0.01 ms of script per mouse move; the switch works both ways.
-- **End-to-end on copies of the current game build, 72/72** (`node tests/e2e-copies.mjs`): the patched main script differs only by
-  the store exposure and the four wrappers; the **shipped** after-match wrapper and **shipped** `wlf-mod.js` together mark the inbox
+- **End-to-end on copies of the current game build, 83/83** (`node tests/e2e-copies.mjs`): the patched main script differs only by
+  the store exposure, the injury line and the four wrappers; the injury line names the same list (10 injuries) and limit (210) the
+  game editor's dropdown and days box use, and every injury has an English name; the shipped panel builds its injuries and actions
+  from them; apply is **refused** when the injure check changes; the **shipped** after-match wrapper and **shipped** `wlf-mod.js` together mark the inbox
   through the game's action, keep tomorrow's letter and the pick-eleven decision unread, leave the game's answer unchanged and
   write one line; the shipped `wlf-mod.js` passes the real-browser test; apply is **refused** with nothing changed when the
   after-match anchor or the crest box is renamed.
 - **The built 1.1.0 program**, end to end on a synthetic game: 45/45, and 44/44 in the Windows-shaped log-only mode. An install made
   by 1.0 is updated to 1.1.0 by the next start (its settings lack the two new switches, so they count as changed).
 
-Not proven (needs the game, see checklist 6 and 7): the preview on the real game screens and the live-match board, the badge's
+Not proven (needs the game, see checklist 6 to 8): the game's real editor accepting the team injury and the call-ups that follow, the preview on the real game screens and the live-match board, the badge's
 look, the inbox after a real match, Continue straight afterwards, and the log line in `wlf-log.txt`.
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
@@ -261,11 +281,11 @@ look, the inbox after a real match, Continue straight afterwards, and the log li
 
 ## What's installed now
 
-- **Mod 1.1.0 installed** (pre-match bless, the match-day triggers, bless aggression 99, **full-size logos and inbox marked read
-  after each match**), in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC). Reverted
-  and applied again 2026-12-23 22:56 UTC with the game closed; `verify` OK:
-  - `resources/app.asar` SHA-256 `102f2a8a1680f65c33be97169f768293189b0b80a6fc02fa7569d73e2a0eb570` (header hash `fc75882b635b…`);
-  - `World League Football.exe` SHA-256 `9a98d277e7b8517d729b8953e7d54cb02c05f3cde9933afc8a64af5acb729764` (only the embedded hash
+- **Mod 1.1.0 installed** (pre-match bless, the match-day triggers, bless aggression 99, full-size logos, inbox marked read after
+  each match, **team injury**), in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC).
+  Reverted and applied again 2026-12-24 with the game closed; `verify` OK; the archive holds the injury line and the new panel:
+  - `resources/app.asar` SHA-256 `07711b148e214a07ed20a072993822802cc93058d999650abc4f564d54226dc6` (header hash `c26ba45d110f…`);
+  - `World League Football.exe` SHA-256 `051da504fac6eebbaadad9d1e9511dd34c965c5f0da6abc8f5e2a5c07971108a` (only the embedded hash
     changed).
   - The original files in all three backups hashed the same before and after (only this build's `manifest.json` gained the new
     `patched` record, as every apply writes).

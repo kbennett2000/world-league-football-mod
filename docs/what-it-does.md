@@ -75,10 +75,27 @@ there you can:
   reputation. Their last name changes to "bless" (you can type another name).
 - **Curse** a player: the opposite. Everything goes to the minimum, and their last name changes to "curse".
 - **Team bless** and **team curse**: the same for every first-team player of a club, any club.
+- **Team injure**: give every first-team player of a club, any club (yours too), the same injury for the same time. You choose
+  the injury and how many days, from the same list and within the same limits as the game's own editor (1 to 210 days). A player
+  who is already injured gets the new injury instead of the old one, exactly as when you injure him again in the game's editor.
 - **Ca-ching**: your club's money goes to €2,000,000,000, the most the game allows.
 
 A few players can only have their rating changed, not their abilities. The game itself doesn't allow more for them, and the
 panel tells you when this happens.
+
+### What happens when a club's whole team is injured
+
+The game always finds eleven players for a match. Before every match, if a club has fewer than eleven fit players (or no fit
+goalkeeper), the game fills the gaps itself: first from the club's reserve team, then from its youth academy (players 16 or
+older), and if that's still not enough, it creates new young players (17 or 18 years old). The match is always played. These
+players **stay in the first team** afterwards, on the club's wages. For your own club, the game also sends you an inbox message
+saying who was called up.
+
+If you injure **your own** club, the mod's match-day boost heals everyone on your next match day, so the injury never makes anyone
+miss a match. The panel reminds you of this before you confirm.
+
+**To undo a team injury:** in the game's own **Editor**, open the **Club** tab, choose the club in the **Club** box at the top,
+go to **Rivals & Squad**, and click **Heal everyone** under **Whole squad**. It works for any club.
 
 **Aggression** is handled on its own. A blessed or cursed player gets the aggression from your settings (99 unless you change
 it). High aggression means harder tackling, but also more fouls and cards.
