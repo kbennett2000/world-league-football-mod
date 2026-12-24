@@ -159,6 +159,32 @@ and 7).
 
 Not proven (needs the game, see checklist 8): the game's real editor accepting the team injury, and the call-ups that follow.
 
+### 1.1.0: which mod is in the game (version stamp, update, never downgrade)
+
+Proven on this computer (2026-12-24, with the game closed) and in CI:
+
+- **Unit tests 119, 113 pass, 0 fail** (6 Windows-only skipped), on Linux and on Windows. New: `tests/update.test.mjs`. The stamp
+  is read back from the archive; older, newer, same and different builds are told apart; a 1.0.0 install (no stamp) counts as
+  older even with the same settings; `update` rebuilds from the verified backup and touches the game only at the swap; a newer
+  mod is never replaced; a damaged backup is mended from the game's originals when they match its record (after Steam's
+  "Verify integrity"), then the install works.
+- **Launch option end to end, 40/40** (`node tests/e2e-launch.mjs`). Scenario 8: a code-only change with the same settings, a
+  1.0.0 install and an older version are each updated before the game starts, byte-identical to a fresh install; a newer mod is
+  left alone and the game starts; a failed update (damaged backup) starts the game with the mod it already had, files unchanged,
+  logged and notified as "mod not updated"; after the backup is repaired the next start updates, then later starts are left
+  alone. An up-to-date start adds 354–367 ms on these copies.
+- **On copies of the current game build, 83/83** (`node tests/e2e-copies.mjs`).
+- **The built program**, every scenario G0–G7: Linux 63/63, Linux in the Windows-shaped mode 62/62, and the built `.exe` on
+  Windows in CI. Up-to-date start: Linux about 74 ms (the version check 2 ms), Windows-shaped 226 ms (check 118 ms), Windows
+  about 455 ms (check 58 ms).
+- **On the real game, read only:** before the reinstall the check reported the 1.0-era install as "older, run update"; after it,
+  "up to date". The launch option's whole check (archive header, the exe's embedded hash, version and settings) takes about
+  250 ms on the external drive (5 runs, 244–270 ms). Reading the version and settings is about 10 ms of that. The rest is the
+  exe hash check, which ran before this change too.
+
+Not proven: an update started from Steam's launch option on the real game (the copies and the synthetic game cover it; the game
+on this computer was updated with `revert` and `apply` instead).
+
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
 
 - **Unit tests, 54/54 pass** (`npm test`). Panel logic against a stub game store:
@@ -283,15 +309,16 @@ Not proven (needs the game, see checklist 8): the game's real editor accepting t
 
 ## What's installed now
 
-- **Mod 1.1.0 installed** (pre-match bless, the match-day triggers, bless aggression 99, full-size logos, inbox marked read after
-  each match, **team injury**), in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC).
-  Reverted and applied again 2026-12-24 with the game closed; `verify` OK; the archive holds the injury line and the new panel:
-  - `resources/app.asar` SHA-256 `07711b148e214a07ed20a072993822802cc93058d999650abc4f564d54226dc6` (header hash `c26ba45d110f…`);
-  - `World League Football.exe` SHA-256 `051da504fac6eebbaadad9d1e9511dd34c965c5f0da6abc8f5e2a5c07971108a` (only the embedded hash
-    changed).
+- **Mod 1.1.0 installed, build `c5e89253f4b4f06e`** (pre-match bless, the match-day triggers, bless aggression 99, full-size
+  logos, inbox marked read after each match, team injury, and the version stamp), in `World League Football` (game version
+  1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC). Reverted and applied again 2026-12-24 with the game closed (checked
+  right before each write); `verify` OK:
+  - `resources/app.asar` SHA-256 `227e26ff9185d1079c17f48cf8e8e10d1dc20e68b23f508db628774672e093b3` (header hash `ae84f05e121c…`);
+  - `World League Football.exe` SHA-256 `b7335b9b528ffabbd6dccdc6bfd854e4df25aa7e41c9ac66b8adff19c1d6d671` (only the embedded hash changed).
   - The original files in all three backups hashed the same before and after (only this build's `manifest.json` gained the new
     `patched` record, as every apply writes).
-  - `node tools/patch.mjs status` says `MODDED (applied by this tool)`.
+  - `node tools/patch.mjs status` says `MODDED (applied by this tool)` and `mod in game : version 1.1.0 (c5e89253f4b4f06e) …
+    up to date`.
 - **Originals** of this build in `backup/1.4.0-6-bf29bae5a4c9/`: app.asar `6626ef9a…1dd3c`, exe `54763047…fb5731` (see its
   `manifest.json`). Keep this folder.
 - **Originals of earlier builds**, kept for the record: `backup/1.4.0-6-625600308f56/` (app.asar `2f54b541…`, exe `0fd0941b…`) and
