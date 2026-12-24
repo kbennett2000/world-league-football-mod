@@ -85,8 +85,9 @@ clean separation.
    final contract offer), and **Continue** works straight away. Nothing was answered or deleted. The game's log has one line like
    `[wlf-mod] inbox after match <fixture>: 6 marked read`. Untick **Mark my inbox read after each match** and play another: the
    messages stay unread.
-8. **Team injury (1.1.0):** in the panel, find an AI club, choose an injury and a time out, click **Team injure** and confirm. In
-   the game, that club's players show the injury and return date; one who was injured before shows the new one. Play on until
+8. **Team injury (1.1.0):** in the panel, find an AI club, click the injury button and pick an injury **other than hamstring**
+   from the list that opens under it (the button then shows its name), type a time out, click **Team injure** and confirm. In
+   the game, that club's players show **that** injury and return date; one who was injured before shows the new one. Play on until
    that club has a match: the game fills its team from reserves, the academy or new young players, the match is played, and those
    players are still in its squad afterwards. Then undo with the Editor: **Club** → pick the club → **Rivals & Squad** → **Heal
    everyone**. Optionally injure your own club: the panel warns, and your next match day heals everyone (`[advance]` line with
@@ -136,8 +137,8 @@ Proven on this computer without the game running (2026-12-23):
     refused and one throwing never stop the rest; the own-club note with the next match date; a missing, empty, duplicated or
     malformed list, a bad limit, or a throwing source reported as "Team injury isn't available" without breaking team bless; the
     patcher finds the list, limit and translator by shape and refuses when they change or appear twice.
-- **Real browser, 30/30** (`node tests/browser-logo.mjs`, headless Chrome, also in CI). Team injury in the real panel: the dropdown
-  lists the 10 injuries in the game's order with its names, starts at hamstring / 14 days, the box is limited to 1–210; 211 is
+- **Real browser** (`node tests/browser-logo.mjs`, headless Chrome, also in CI). Team injury in the real panel: the injury list
+  (the panel's own, since the fix below) lists the 10 injuries in the game's order with its names, starts at hamstring / 14 days, the box is limited to 1–210; 211 is
   refused; the confirm names the club, the players, the injury, the time out and the one already injured; Yes sends one
   `player.injure` each; the last pick is remembered; his own club's confirm mentions the match-day boost; without the game's list
   the row becomes a note and Team bless still works. Logo preview: a 512 logo shown at 512 × 512 beside the
@@ -184,6 +185,26 @@ Proven on this computer (2026-12-24, with the game closed) and in CI:
 
 Not proven: an update started from Steam's launch option on the real game (the copies and the synthetic game cover it; the game
 on this computer was updated with `revert` and `apply` instead).
+
+### 1.1.0: the team injury list (fix after a test in the real game)
+
+In the real game the injury could not be changed (always hamstring); the panel's native `<select>` is gone, replaced by the
+panel's own button and list (why: FINDINGS.md section 11). Proven on this computer (2026-12-24) and in CI:
+
+- **Real browser, 40/40** (`node tests/browser-logo.mjs`), with real mouse clicks and keys through Chrome's input pipeline: the
+  button shows the current injury; a click opens the 10 injuries right under it inside the panel, with the current one focused;
+  a click picks, closes the list and shows the name. **Each of the 10 injuries** was picked this way with the list left open for
+  4.3 s (two of the panel's 2-second refreshes) and the mouse button held for 2.3 s between down and up; a time out typed with
+  real keys (1, 24, 47 … 208 days) was kept through a refresh; then Team injure: every player of the club has exactly that
+  injury and that many days, and the calls sent are exactly those. The keyboard: arrow down opens on the current injury, the
+  arrows move, Enter picks, Escape closes without changing it. A click held across a refresh still selects a player (checked to
+  fail with the refresh's new wait removed). No select, datalist, date, time, colour or file box anywhere in the panel.
+- **Unit tests** (`tests/panel-controls.test.mjs`): fail if any of those controls is added to the panel's script (checked by adding
+  a select and a date box: both caught); the injury choice is a button and list items with keyboard handling; the refresh waits
+  while a mouse button is down in the panel, the list is open, or the focus is in the panel.
+
+Not proven: that the new list works in the game under Proton (checklist 8 now asks for an injury other than hamstring). It uses
+the same in-page click pattern as the panel's player and club lists, which work there.
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
 

@@ -180,21 +180,42 @@ try {
     globalThis.__wlfModStore = { state: { userTeamId: 'me', teams: [{ id: 'me', name: 'Home Town', budget: 1 }, { id: 'ai', name: 'Rivals City', budget: 1 }],
         playersMap: { me: [{ id: 'm1', name: 'Mine One' }], ai: [{ id: 'a1', name: 'Fit One' }, { id: 'a2', name: 'Hurt Two', injuredWeeks: 2, injury: { type: 'knee' } }, { id: 'a3', name: 'Fit Three' }] }, freeAgents: [] },
       liveEditStatus: () => ({ block: null, mark: { count: 1 } }), nextUserMatch: () => ({ id: 'f', date: '2030-04-02', played: false }),
-      liveEdit: a => { calls.push(a); return { success: true }; } };
+      liveEdit: a => { calls.push(a); const p = Object.values(globalThis.__wlfModStore.state.playersMap).flat().find(x => x.id === a.id);
+        if (p && a.kind === 'player.injure') { p.injury = { type: a.injury }; p.injuryDays = a.days; p.injuredWeeks = Math.ceil(a.days / 7); } return { success: true }; } };
   })()`);
   const type = (id, value) => js(`(() => { const el = document.getElementById(${JSON.stringify(id)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   const pick = name => js(`[...document.querySelectorAll('#wlfm li')].find(li => li.textContent.includes(${JSON.stringify(name)})).click()`);
   const button = label => js(`[...document.querySelectorAll('#wlfm button')].find(b => b.textContent === ${JSON.stringify(label)})?.click() ?? 'missing'`);
   const confirmText = () => js(`document.querySelector('#wlfm .box .warn')?.textContent ?? ''`);
+  // Real mouse and keys (Chrome's input pipeline, as a person's): scrolled into view inside the panel first.
+  const spot = sel => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  const realClick = async sel => { const at = await spot(sel); if (!at) throw new Error(`nothing to click: ${sel}`); await mouse(at[0], at[1]); await click(at[0], at[1]); await sleep(30); };
+  const press = async (key, code, vk) => { await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk }); await sleep(20); };
+  const ikState = () => js(`(() => { const b = document.getElementById('wlfm-ik'), l = document.getElementById('wlfm-ikl');
+    return { tag: b?.tagName, label: b?.firstElementChild?.textContent ?? null, open: !!l, items: l ? [...l.children].map(li => li.dataset.kind + '=' + li.textContent) : [], focus: document.activeElement?.id ?? '',
+      days: document.getElementById('wlfm-id')?.value ?? null }; })()`);
+  const popups = () => js(`document.querySelectorAll('#wlfm select, #wlfm datalist, #wlfm input[list], #wlfm input[type=date], #wlfm input[type=datetime-local], #wlfm input[type=month], #wlfm input[type=week], #wlfm input[type=time], #wlfm input[type=color], #wlfm input[type=file]').length`);
   await js(`document.getElementById('wlfm-toggle').click()`);
   await type('wlfm-cq', 'Rivals'); await pick('Rivals City');
-  const row = await js(`(() => { const s = document.getElementById('wlfm-ik'), d = document.getElementById('wlfm-id');
-    return s && d ? { options: [...s.options].map(o => o.value + '=' + o.textContent), chosen: s.value, min: d.min, max: d.max, days: d.value, buttons: [...document.querySelectorAll('#wlfm button')].map(b => b.textContent) } : null; })()`);
-  check(row?.options.length === 10 && row.options[0] === 'hamstring=Hamstring injury' && row.options[1] === 'adductor=Groin injury' && row.options[3] === 'calf=Calf',
-    'team injury: the dropdown lists the game\'s 10 injuries, in its order, with its names', row?.options.join(', '));
-  check(row?.chosen === 'hamstring' && row.days === '14' && row.min === '1' && row.max === '210', 'starts at hamstring, 14 days, box limited 1-210 (as the game editor)', JSON.stringify(row && [row.chosen, row.days, row.min, row.max]));
+  const row = await js(`(() => { const d = document.getElementById('wlfm-id');
+    return d ? { min: d.min, max: d.max, days: d.value, buttons: [...document.querySelectorAll('#wlfm button')].map(b => b.textContent) } : null; })()`);
+  let ik = await ikState();
+  check(ik.tag === 'BUTTON' && ik.label === 'Hamstring injury' && !ik.open, 'team injury: a button showing the current injury, the list closed (no native select)', JSON.stringify(ik));
+  check(await popups() === 0, 'no native select, date picker or other pop-up control anywhere in the panel');
+  await realClick('#wlfm-ik');
+  ik = await ikState();
+  check(ik.open && ik.items.length === 10 && ik.items[0] === 'hamstring=Hamstring injury' && ik.items[1] === 'adductor=Groin injury' && ik.items[3] === 'calf=Calf',
+    'a real click opens the game\'s 10 injuries, in its order, with its names', ik.items.join(', '));
+  const geo = await js(`(() => { const b = document.getElementById('wlfm-ik').getBoundingClientRect(), l = document.getElementById('wlfm-ikl').getBoundingClientRect(), p = document.getElementById('wlfm').getBoundingClientRect();
+    return { gap: l.top - b.bottom, inside: l.left >= p.left && l.right <= p.right, parent: document.getElementById('wlfm-ikl').closest('#wlfm') !== null }; })()`);
+  check(geo.parent && geo.inside && geo.gap >= 0 && geo.gap < 12, 'the list opens right under the button, inside the panel', JSON.stringify(geo));
+  check(ik.focus === 'wlfm-ik-hamstring' && await popups() === 0, 'the current injury has the focus; still no pop-up control', ik.focus);
+  await realClick('#wlfm-ik-knee');
+  ik = await ikState();
+  check(ik.label === 'Knee injury' && !ik.open && ik.focus === 'wlfm-ik', 'a real click on an injury picks it, closes the list and shows it on the button', JSON.stringify(ik));
+  check(row?.days === '14' && row.min === '1' && row.max === '210', 'starts at 14 days, box limited 1-210 (as the game editor)', JSON.stringify(row && [row.days, row.min, row.max]));
   check(['Team curse', 'Team bless', 'Team injure'].every(b => row?.buttons.includes(b)), 'Team injure sits with Team bless and Team curse');
-  await type('wlfm-ik', 'knee'); await type('wlfm-id', '211'); await button('Team injure');
+  await type('wlfm-id', '211'); await button('Team injure');
   check((await js(`document.querySelector('#wlfm .log')?.textContent ?? ''`)).includes('from 1 to 210') && (await js('window.injureCalls.length')) === 0, 'a time out of 211 days is refused, nothing sent');
   await type('wlfm-id', '21'); await button('Team injure');
   const ask1 = await confirmText();
@@ -205,13 +226,79 @@ try {
   check(sent === JSON.stringify(['a1', 'a2', 'a3'].map(id => ({ kind: 'player.injure', id, injury: 'knee', days: 21 }))), 'Yes sends one player.injure per player, as the game editor does', sent);
   check((await js(`document.querySelector('#wlfm .log')?.textContent ?? ''`)).startsWith('Rivals City: 3 of 3 players injured (Knee injury, 21 days)'), 'the result list');
   await type('wlfm-cq', 'Home'); await pick('Home Town');
-  check((await js(`document.getElementById('wlfm-ik').value + '/' + document.getElementById('wlfm-id').value`)) === 'knee/21', 'the last injury and time out picked are remembered');
+  ik = await ikState();
+  check(`${ik.label}/${ik.days}` === 'Knee injury/21', 'the last injury and time out picked are remembered', `${ik.label}/${ik.days}`);
   await button('Team injure');
   check(/This is your club: the mod's match-day boost heals every injury in your squad on your next match day \(2030-04-02\)/.test(await confirmText()), 'for his own club the confirm says the match-day boost will undo it');
   await button('Cancel');
   await js(`delete globalThis.__wlfModInjury`); await type('wlfm-cq', 'Rivals'); await pick('Rivals City');
   const without = await js(`({ note: [...document.querySelectorAll('#wlfm .muted')].some(e => e.textContent.startsWith("Team injury isn't available")), select: !!document.getElementById('wlfm-ik'), bless: [...document.querySelectorAll('#wlfm button')].some(b => b.textContent === 'Team bless') })`);
   check(without.note && !without.select && without.bless, 'without the game\'s list: a short note instead of the row, the rest of the panel unchanged', JSON.stringify(without));
+
+  // 8. Every injury picked with real clicks, the list left open past two of the panel's 2-second refreshes, a time out typed with
+  // real keys, then Team injure: every player of the club has that injury for that many days.
+  await js(`(() => { const list = ['hamstring','adductor','quadriceps','calf','ankle','knee','foot','back','shoulder','concussion'], max = 210;
+    const names = { hamstring: 'Hamstring injury', adductor: 'Groin injury', knee: 'Knee injury', concussion: 'Concussion' };
+    const tr = k => names[k.replace('health.kind.', '')] ?? k;
+    ${injuryCode('list', 'max', 'tr')} })()`);
+  await type('wlfm-cq', 'Rivals'); await pick('Rivals City');
+  const kinds = ['adductor', 'quadriceps', 'calf', 'ankle', 'knee', 'foot', 'back', 'shoulder', 'concussion', 'hamstring'];
+  const named = { hamstring: 'Hamstring injury', adductor: 'Groin injury', knee: 'Knee injury', concussion: 'Concussion' };
+  const labels = Object.fromEntries(kinds.map(k => [k, named[k] ?? k[0].toUpperCase() + k.slice(1)])); // the panel capitalises a missing name
+  const results = [];
+  for (const [n, kind] of kinds.entries()) {
+    const days = String(1 + n * 23);
+    await realClick('#wlfm-id');
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'] });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+    await send('Input.insertText', { text: days });
+    await js('document.activeElement?.blur?.()'); // focus leaves the box: the refresh now redraws the panel
+    await sleep(2300);
+    const kept = (await ikState()).days;
+    await realClick('#wlfm-ik');
+    await js('document.activeElement?.blur?.()'); // focus out of the panel: only the open list holds the refresh back
+    await sleep(4300);
+    const open = await ikState();
+    // Mouse down on the injury, a refresh period passes, mouse up: the click must still land.
+    const at = await spot(`#wlfm-ik-${kind}`);
+    await mouse(at[0], at[1]); await mouse(at[0], at[1], 'mousePressed', { button: 'left', clickCount: 1 }); await sleep(2300);
+    await mouse(at[0], at[1], 'mouseReleased', { button: 'left', clickCount: 1 }); await sleep(30);
+    const picked = await ikState();
+    const before = await js('window.injureCalls.length');
+    await realClick('#wlfm button.injure');
+    const ask = await confirmText();
+    await realClick('#wlfm .box button.bless'); // "Yes, do it"
+    const sentNow = await js(`JSON.stringify(window.injureCalls.slice(${before}))`);
+    const players = await js(`JSON.stringify(globalThis.__wlfModStore.state.playersMap.ai.map(p => [p.id, p.injury?.type, p.injuryDays]))`);
+    results.push({ kind, days, kept, open: open.open && open.items.length === 10, picked: picked.label, closed: !picked.open, ask: ask.includes(`Time out: ${days} days`), sentNow, players });
+  }
+  const bad = results.filter(r => r.kept !== r.days || !r.open || r.picked !== labels[r.kind] || !r.closed || !r.ask
+    || r.sentNow !== JSON.stringify(['a1', 'a2', 'a3'].map(id => ({ kind: 'player.injure', id, injury: r.kind, days: Number(r.days) })))
+    || r.players !== JSON.stringify(['a1', 'a2', 'a3'].map(id => [id, r.kind, Number(r.days)])));
+  check(bad.length === 0 && results.length === 10, 'each of the 10 injuries picked by real clicks (list open past two refreshes, a refresh period between mouse down and up), the typed time out kept through a refresh; Team injure gives every player exactly that injury and those days',
+    bad.length ? JSON.stringify(bad[0]) : results.map(r => `${r.kind}/${r.days}`).join(' '));
+  check(results.every(r => r.picked === labels[r.kind]), 'the button shows each picked injury by its name', results.map(r => r.picked).join(', '));
+
+  // 9. The keyboard: arrows open the list and move, Enter picks, Escape closes.
+  await realClick('#wlfm-ik'); await realClick('#wlfm-ik'); // open and close: the button has the focus
+  await press('ArrowDown', 'ArrowDown', 40);
+  const k1 = await ikState();
+  await press('ArrowDown', 'ArrowDown', 40); await press('ArrowDown', 'ArrowDown', 40);
+  const k2 = await ikState();
+  await press('Enter', 'Enter', 13);
+  const k3 = await ikState();
+  await press('ArrowDown', 'ArrowDown', 40); await press('Escape', 'Escape', 27);
+  const k4 = await ikState();
+  check(k1.open && k1.focus === 'wlfm-ik-hamstring' && k2.focus === 'wlfm-ik-quadriceps' && k3.label === 'Quadriceps' && !k3.open && k3.focus === 'wlfm-ik'
+    && !k4.open && k4.label === 'Quadriceps' && k4.focus === 'wlfm-ik', 'keyboard: arrow down opens on the current injury, arrows move, Enter picks, Escape closes without changing it',
+    JSON.stringify([k1.focus, k2.focus, k3.label, k3.focus, k4.open, k4.focus]));
+  // A mouse button held down on a club player for longer than a refresh, with the focus out of the panel: the click still lands.
+  await js('document.activeElement?.blur?.()');
+  const pAt = await spot('#wlfm .box > ul li:nth-child(3)');
+  await mouse(pAt[0], pAt[1]); await mouse(pAt[0], pAt[1], 'mousePressed', { button: 'left', clickCount: 1 }); await sleep(2300);
+  await mouse(pAt[0], pAt[1], 'mouseReleased', { button: 'left', clickCount: 1 }); await sleep(30);
+  check(await js(`[...document.querySelectorAll('#wlfm b')].some(b => b.textContent === 'Fit Three')`), 'a click held across a refresh still selects the player (the refresh waits while the mouse button is down)');
+  check(await popups() === 0, 'still no pop-up control in the panel with every section open');
 } catch (e) {
   check(false, 'browser run', e.stack || e.message);
 } finally {

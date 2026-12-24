@@ -829,7 +829,12 @@ function mountPanel(config) {
   let names = loadSettings(storage, config);
   let curseName = names.curseLastName, blessName = names.blessLastName;
   // The last injury and time out picked (kept while the game is open, like the game editor's own boxes).
-  const injuryPick = { kind: INJURY_START.kind, days: String(INJURY_START.days) };
+  // The injury list is drawn by the panel itself (a button and an in-page list), never a native <select>: a native select opens its
+  // choices in a separate pop-up window, which did not work in the game under Proton. `open` survives the panel's redraws.
+  const injuryPick = { kind: INJURY_START.kind, days: String(INJURY_START.days), open: false };
+  // A mouse button held down inside the panel: the timed refresh waits, so a redraw never lands between mouse down and mouse up
+  // (that would swallow the click).
+  let pressing = false;
 
   const style = doc.createElement('style');
   style.textContent = `
@@ -846,7 +851,8 @@ function mountPanel(config) {
 #wlfm button:hover{background:#2a3646}
 #wlfm button.bless{border-color:#2f7a4f;background:#173524}#wlfm button.curse{border-color:#8a3a3a;background:#3a1818}
 #wlfm button.cash{border-color:#9a7b2a;background:#3a2f12}#wlfm button.injure{border-color:#8a5a2a;background:#33220f}
-#wlfm select{flex:1;background:#0b0e12;color:#e8edf3;border:1px solid #39424f;border-radius:6px;padding:5px 6px;font:inherit}
+#wlfm button.pick{flex:1;text-align:left;background:#0b0e12;border-color:#39424f;display:flex;justify-content:space-between;gap:6px}
+#wlfm ul.picklist{margin-top:0}#wlfm ul.picklist li:focus{outline:1px solid #6a8bb5;outline-offset:-1px;background:#223042}
 #wlfm input.days{flex:none;width:64px}
 #wlfm .row{display:flex;gap:6px;align-items:center;margin:4px 0}#wlfm .row input{flex:1}
 #wlfm ul{list-style:none;margin:4px 0;padding:0;max-height:220px;overflow:auto;border:1px solid #262e39;border-radius:6px}
@@ -865,6 +871,10 @@ function mountPanel(config) {
   root.style.display = 'none';
   // Keys typed in the panel stay in the panel (the game has single-letter and F-key shortcuts).
   for (const type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, e => e.stopPropagation());
+  root.addEventListener('pointerdown', () => { pressing = true; }, true);
+  root.addEventListener('mousedown', () => { pressing = true; }, true);
+  for (const type of ['pointerup', 'mouseup', 'pointercancel']) window.addEventListener(type, () => { pressing = false; }, true);
+  window.addEventListener('blur', e => { if (e.target === window) pressing = false; }); // the window lost focus (not a field in it)
   doc.body.appendChild(toggle);
   doc.body.appendChild(root);
 
@@ -916,12 +926,29 @@ function mountPanel(config) {
     const rules = injuryRules();
     if (!rules.ok) return h('div', { class: 'muted' }, rules.error);
     if (!rules.kinds.some(k => k.id === injuryPick.kind)) injuryPick.kind = rules.kinds.some(k => k.id === INJURY_START.kind) ? INJURY_START.kind : rules.kinds[0].id;
-    const select = h('select', { id: 'wlfm-ik', title: 'Injury', onchange: e => { injuryPick.kind = e.target.value; } },
-      rules.kinds.map(k => h('option', { value: k.id, ...(k.id === injuryPick.kind ? { selected: 'selected' } : {}) }, k.label)));
+    const current = rules.kinds.find(k => k.id === injuryPick.kind);
+    const choose = id => { injuryPick.kind = id; injuryPick.open = false; pendingFocus = { id: 'wlfm-ik' }; render(); };
+    const showList = (open, focusKind) => { injuryPick.open = open; pendingFocus = { id: open ? `wlfm-ik-${focusKind ?? injuryPick.kind}` : 'wlfm-ik' }; render(); };
+    const select = h('button', { id: 'wlfm-ik', type: 'button', class: 'pick', title: 'Injury', 'aria-haspopup': 'listbox', 'aria-expanded': String(injuryPick.open),
+      onclick: () => showList(!injuryPick.open),
+      onkeydown: e => { if (['ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); showList(true); } else if (e.key === 'Escape' && injuryPick.open) { e.preventDefault(); showList(false); } } },
+    h('span', {}, current.label), h('span', { class: 'muted' }, injuryPick.open ? '▴' : '▾'));
+    const list = injuryPick.open ? h('ul', { id: 'wlfm-ikl', class: 'picklist', role: 'listbox', 'aria-label': 'Injury' }, rules.kinds.map((k, i) => h('li', {
+      id: `wlfm-ik-${k.id}`, role: 'option', tabindex: '-1', 'data-kind': k.id, 'aria-selected': String(k.id === injuryPick.kind), class: k.id === injuryPick.kind ? 'on' : '',
+      onclick: () => choose(k.id),
+      onkeydown: e => {
+        const go = j => { e.preventDefault(); doc.getElementById(`wlfm-ik-${rules.kinds[(j + rules.kinds.length) % rules.kinds.length].id}`)?.focus(); };
+        if (e.key === 'ArrowDown') go(i + 1); else if (e.key === 'ArrowUp') go(i - 1);
+        else if (e.key === 'Home') go(0); else if (e.key === 'End') go(rules.kinds.length - 1);
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(k.id); }
+        else if (e.key === 'Escape') { e.preventDefault(); showList(false); }
+        else if (e.key === 'Tab') { injuryPick.open = false; pendingFocus = { id: 'wlfm-ik' }; render(); } // Tab then moves on from the button
+      } }, k.label))) : null;
     const days = h('input', { id: 'wlfm-id', class: 'days', type: 'number', min: 1, max: rules.maxDays, step: 1, value: injuryPick.days,
       title: `Time out (days, 1-${rules.maxDays})`, oninput: e => { injuryPick.days = e.target.value; } });
     return h('div', {},
       h('div', { class: 'row' }, select, days, h('span', { class: 'muted' }, 'days'), h('button', { class: 'injure', onclick: () => {
+        injuryPick.open = false;
         const now = injuryRules();
         if (!now.ok) return report({ lines: [now.error] });
         const kind = now.kinds.find(k => k.id === injuryPick.kind);
@@ -934,6 +961,7 @@ function mountPanel(config) {
           + ownClubNote(store(), club.id) + firstEditWarning(),
         () => runTeamInjury(store(), club.id, kind.id, d.days, injuryRules()));
       } }, 'Team injure')),
+      list,
       h('div', { class: 'muted' }, `Time out 1-${rules.maxDays} days, as in the game's editor. To undo: the game's Editor, Club, Rivals & Squad, Heal everyone.`));
   };
 
@@ -1054,7 +1082,8 @@ function mountPanel(config) {
   }
 
   // Keep the panel current while it is open (the game changes the career as it runs).
-  setInterval(() => { if (ui.open && !ui.confirm && !doc.activeElement?.closest?.('#wlfm')) render(); }, 2000);
+  // It waits while you work in the panel: the focus is in it, a mouse button is held down in it, or the injury list is open.
+  setInterval(() => { if (ui.open && !ui.confirm && !pressing && !injuryPick.open && !doc.activeElement?.closest?.('#wlfm')) render(); }, 2000);
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalThis.__WLF_MOD_TEST__ && !globalThis.__wlfModPanel) {

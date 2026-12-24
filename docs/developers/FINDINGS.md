@@ -615,6 +615,26 @@ limit for every injury. It starts at **hamstring, 14 days**. The button sends:
 { kind: "player.injure", id: <player id>, injury: <id>, days: <whole number> }
 ```
 
+**How the game draws that dropdown, and why the panel no longer uses a native `<select>` (found for the 1.1.0 fix).** In the
+real game under Proton the panel's injury choice could not be changed: Team injure worked, but always with hamstring. The panel had
+used a native `<select>`, its only one. What the game's code shows:
+
+- The editor's Injury dropdown is **not** a native select. It is the game's own menu component (in the editor kit, built on a
+  shared main-script menu that draws `wlf-menu` lists): a button and an in-page list placed with `position: fixed` under it, closed
+  by Escape or a click elsewhere. The only native `<select>` in the whole game is one picker in the live match's X-ray view.
+- No game-wide rule touches `select` or `option` elements: the stylesheet only sets `text-transform` and a disabled cursor for them;
+  the page's capture listeners on `pointerdown`, `mousedown`, `focusin`, `focusout` and `blur` only close the game's own menus and
+  tooltips and never call `preventDefault` (the one that does is for the mouse's back and forward buttons); the right-click menu
+  skips `select`.
+- The window (`electron/main.cjs`) is an ordinary `BrowserWindow`: not transparent, not offscreen, with a frame. Under Proton the
+  game counts as Windows (`process.platform === 'win32'`), and on Windows it opens full screen when it was left that way.
+
+So nothing in the game's page code blocks a select. The likely cause, **not proven** (it needs the game running): Chromium draws a
+native select's choices in a separate pop-up window, and under Wine/Proton, over a full-screen game window, that pop-up either does
+not appear where it should or does not take the click. The panel now draws the list itself, as the game's editor does and as the
+panel's player and club lists always have (those work in the game). `tests/panel-controls.test.mjs` and `tests/browser-logo.mjs`
+fail if a native select, date, time, colour or file box, or a datalist is added to the panel.
+
 | id | English name |
 |---|---|
 | `hamstring` | Hamstring injury |
