@@ -29,6 +29,7 @@ ${P.AFTER_MATCH_ANCHOR}return!1}
 }
 /* ${rest.join('\n   ')} */
 const moneyCap=2e9,unused=0;
+const injuryKinds=["hamstring","knee"],injuryMaxDays=210,lang="en";function dictFor(t){return null}function tr(e,a,t=lang){const o=dictFor(t),n=t==="tr"?1:0;return{"health.kind.hamstring":"Hamstring injury","health.kind.knee":"Knee injury"}[e]??e}function injure(e,a,t){return injuryKinds.includes(a.injury)?inRange(a.days,[1,injuryMaxDays])?1:0:0}function inRange(v,[a,b]){return v>=a&&v<=b}
 export{Store};
 `;
   if (renameAnchor) src = src.split(renameAnchor).join(renameAnchor.replace(/\(/, 'Renamed('));
@@ -55,7 +56,7 @@ export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = nul
   w('dist/index.html', `<!doctype html>\n<html>\n  <head>\n    <script type="module" crossorigin src="/assets/index-T3stInd${build}.js"></script>\n  </head>\n  <body></body>\n</html>\n`);
   w(`dist/assets/index-T3stInd${build}.js`, `import'./main-T3stMain.js';\n// ${build}\n`);
   w('dist/assets/main-T3stMain.js', mainScript({ renameAnchor }) + `// build ${build}\n`);
-  w(`dist/assets/WorldEditor-T3stEd${build}.js`, 'export const kinds=[{kind:"player.set"}];\n');
+  w(`dist/assets/WorldEditor-T3stEd${build}.js`, 'export const kinds=[{kind:"player.set"},{kind:"player.injure"}];\n');
   const d = P.paths(dir);
   fs.mkdirSync(path.dirname(d.asar), { recursive: true });
   fs.rmSync(d.unpacked, { recursive: true, force: true });

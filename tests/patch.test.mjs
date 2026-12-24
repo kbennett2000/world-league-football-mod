@@ -25,9 +25,12 @@ const STUB = '(class S{static state=null;static match=null;static calls=[];stati
   + 'static slicing=!1;static sharedClock=!1;static saves=0;static saveLightAndNotify(){this.saves++;this.notify()}'
   + 'static markInboxMessagesRead(a){if(!this.state?.inboxMessages)return;const t=new Set(a);let o=!1;for(const n of this.state.inboxMessages)t.has(n.id)&&!n.read&&(n.read=!0,o=!0);o&&this.saveLightAndNotify()}'
   + 'static markAllInboxMessagesRead(){!this.state||!this.state.inboxMessages||(this.state.inboxMessages.forEach(m=>m.read=!0),this.saveLightAndNotify())}'
-  + 'static peekPreWalkStop(){return this.preWalk}})';
+  + 'static peekPreWalkStop(){return this.preWalk}'
+  // the injury list, the longest time out, the translator and the injure check, shaped as in the game (top level there; a static block here)
+  + 'static{const K=["hamstring","knee","concussion"],M=210,L="en",C=t=>null;function w(e,a,t=L){const o=C(t),n=t==="tr"?1:0;return{"health.kind.hamstring":"Hamstring injury","health.kind.knee":"Knee injury"}[e]??e}'
+  + 'function inj(e,a,t){return K.includes(a.injury)?Y(a.days,[1,M])?1:2:3}function Y(v,[a,b]){return Number.isInteger(v)&&v>=a&&v<=b}}})';
 
-const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; delete globalThis.__wlfModAfterMatch; return new Function(`return ${P.patchMain(STUB)}`)(); };
+const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; delete globalThis.__wlfModAfterMatch; delete globalThis.__wlfModInjury; return new Function(`return ${P.patchMain(STUB)}`)(); };
 
 test('store is exposed to the panel', () => {
   const S = load();
@@ -423,6 +426,26 @@ test('mainProblems lists every missing anchor', () => {
   assert.ok(P.mainProblems(STUB.replace('static notifyMuted=!1;', '')).some(p => p.startsWith('screen refresh mute')));
   assert.ok(!problems.some(p => p.startsWith('pre-match hook anchor')));
   assert.ok(P.mainProblems(P.patchMain(STUB)).includes('the mod is already in this script'));
+});
+
+test('team injury: the patch hands the panel the game\'s own list, longest time out and translated names; fails closed', () => {
+  load();
+  const g = globalThis.__wlfModInjury;
+  assert.deepEqual(g.kinds(), ['hamstring', 'knee', 'concussion']);
+  assert.equal(g.maxDays(), 210);
+  assert.equal(g.label('hamstring'), 'Hamstring injury');
+  assert.equal(g.label('concussion'), 'health.kind.concussion', 'a name the translator lacks comes back as its key (the panel then shows "Concussion")');
+  const at = P.injuryInsert(STUB);
+  assert.equal(at.code, 'globalThis.__wlfModInjury={kinds:()=>K,maxDays:()=>M,label:k=>w("health.kind."+k)};');
+  // the list and the limit are read from the check itself, so a renamed list or a new limit follows the game
+  assert.match(P.injuryInsert(STUB.replace('M=210', 'M=365').replace('Y(a.days,[1,M])', 'Y(a.days,[1,Q])').replace('M=365', 'Q=365')).code, /maxDays:\(\)=>Q/);
+  // missing or changed: listed as a problem, and patchMain refuses
+  for (const broken of [STUB.replace('K.includes(a.injury)', 'K.has(a.injury)'), STUB.replace('function w(e,a,t=L)', 'function w(e,a)'), STUB.replace('function inj(e,a,t)', 'function inj(e,a,t,o)')]) {
+    assert.ok(P.mainProblems(broken).some(p => p.startsWith('team injury:')));
+    assert.throws(() => P.patchMain(broken), P.Refusal);
+  }
+  const twice = STUB.replace('function Y(', 'function inj2(e,a,t){return K.includes(a.injury)?Y(a.days,[1,M])?1:2:3}function Y(');
+  assert.ok(P.mainProblems(twice).some(p => p === 'team injury: expected exactly 1 player.injure check, found 2'));
 });
 
 test('patchIndex adds the panel once', () => {
