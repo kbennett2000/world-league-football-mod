@@ -14,14 +14,16 @@ or [on Linux and Steam Deck](install-linux.md#6-set-the-launch-option-so-the-mod
 have to do anything. Each time you start the game from Steam:
 
 1. The mod checks the game's files first.
-2. **If the mod is already there**, the game starts straight away. The check takes less than a second.
+2. **If the mod is already there and up to date**, the game starts straight away. The check takes less than a second.
 3. **If the game has been updated**, the mod makes a new backup of the new files, puts itself back, checks its work, and then
    starts the game. This takes about a minute, once per update. Nothing appears on screen while it works; the game just takes a
    little longer to open.
 4. **If you changed the settings file**, the new settings are put in the same way.
+5. **If the game has an older version of the mod** than the program, the mod updates it the same way.
 
 **The game always starts.** If the mod can't put itself back for any reason, it leaves the game's files as they were, starts
-the game without the mod, and shows a notification saying why (see below).
+the game without the mod, and shows a notification saying why (see below). If it can't *update* an older mod, the game starts
+with the mod it already had, and the notification is titled **mod not updated**.
 
 ## The notification
 
@@ -39,6 +41,25 @@ mod", plus where to find the details. The most common reasons:
   values.
 
 More in the [FAQ](faq.md).
+
+## Updating the mod itself when a new version comes out
+
+New versions of the mod are on the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest).
+To update:
+
+1. Download the new zip for your computer and unzip it, the same way as the first time.
+2. Close the game.
+3. Run the new program and choose **Install the mod**. It sees the older mod in the game and replaces it with the new one,
+   starting from the backup of the game's original files. This takes about a minute. Your settings and your careers stay as
+   they are.
+4. That's it. The same click also updates the copy of the program that Steam's launch option uses, so the launch option
+   line stays exactly as it is. You don't have to change anything in Steam.
+
+To see which version is in the game, run the program and choose **Check status**. It says, for example, "Mod in the game:
+version 1.1.0" and whether a newer version is in the program you're running.
+
+An older program never replaces a newer mod. If you run an old download by mistake, it says the game already has a newer
+version and changes nothing, and the launch option leaves the newer mod alone and starts the game.
 
 ## Without the launch option
 

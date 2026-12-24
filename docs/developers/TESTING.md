@@ -76,11 +76,11 @@ clean separation.
    - your club's money shows **€2,000,000,000** and the change appears in the finances.
 5. **Settings:** change the curse last name in the panel's Settings, quit and relaunch, and check it's still there and used by Curse.
    Then **Reset to defaults** and check it's back to "curse".
-6. **Full-size logos (1.1.0):** point at club logos on several screens (league table, fixtures, club page, transfer lists, the
+6. **Full-size logos (1.1.0)** — *confirmed by a person in the real game, 2026-12-24*: point at club logos on several screens (league table, fixtures, club page, transfer lists, the
    live-match board). After a moment a larger copy appears beside the mouse; it disappears when you move away, click, press
    **Esc** or change screen, and clicks still reach what's underneath. A club with no picture shows its drawn badge, large and
    sharp, in the right colours. Untick **Show club logos full size on mouse over**: nothing appears.
-7. **Inbox after a match (1.1.0):** play one of your matches. When you're back in the office, the inbox has no unread messages
+7. **Inbox after a match (1.1.0)** — *confirmed by a person in the real game, 2026-12-24*: play one of your matches. When you're back in the office, the inbox has no unread messages
    except any that need a decision (pick your eleven, a registration on deadline day, a signing to confirm, a loan option, the
    final contract offer), and **Continue** works straight away. Nothing was answered or deleted. The game's log has one line like
    `[wlf-mod] inbox after match <fixture>: 6 marked read`. Untick **Mark my inbox read after each match** and play another: the
@@ -154,8 +154,10 @@ Proven on this computer without the game running (2026-12-23):
 - **The built 1.1.0 program**, end to end on a synthetic game: 45/45, and 44/44 in the Windows-shaped log-only mode. An install made
   by 1.0 is updated to 1.1.0 by the next start (its settings lack the two new switches, so they count as changed).
 
-Not proven (needs the game, see checklist 6 to 8): the game's real editor accepting the team injury and the call-ups that follow, the preview on the real game screens and the live-match board, the badge's
-look, the inbox after a real match, Continue straight afterwards, and the log line in `wlf-log.txt`.
+Confirmed by a person in the real game (2026-12-24): the full-size logos and the inbox marked read after a match (checklist 6
+and 7).
+
+Not proven (needs the game, see checklist 8): the game's real editor accepting the team injury, and the call-ups that follow.
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
 

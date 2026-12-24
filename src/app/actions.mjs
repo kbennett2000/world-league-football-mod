@@ -48,6 +48,7 @@ export function plain(e) {
     return 'The mod is in the game, but there is no backup of this game version\'s original files here, so it can\'t be removed by this program. '
       + 'To get the original files back: in Steam, right-click World League Football > Properties > Installed Files > Verify integrity of game files.';
   }
+  if (/backup .* is damaged/.test(m)) return 'The backup of the game\'s original files is damaged, so the mod couldn\'t be installed or updated. Nothing was changed, and the game starts as before. To start fresh: in Steam, right-click World League Football > Properties > Installed Files > Verify integrity of game files, then install the mod again.';
   if (/ENOSPC/.test(m)) return 'There isn\'t enough free disk space. The mod needs about three times the size of the game\'s app.asar file free. Nothing was changed.';
   if (/EACCES|EPERM|EBUSY/.test(m)) return 'The program wasn\'t allowed to change the game\'s files. Close the game and Steam\'s file checks, then try again.';
   if (/time limit|took longer than|had to be stopped after/.test(m)) return 'The mod ran out of time while checking the game (a slow disk, or a very big update), so the game didn\'t wait for it. Nothing was changed. It tries again the next time you start the game.';
@@ -132,20 +133,33 @@ export function launchOption(ctx, kind) {
   } catch (e) { ctx.log(`could not save ${ctx.pl.launchFile}: ${e.message}`); }
   return line;
 }
+/** The version note kept beside the launch-option program copy: {version, code}, or null (none: a copy made by 1.0.0, or no copy). */
+export function copyBuild(dest) {
+  try { const b = JSON.parse(fs.readFileSync(`${dest}.version.json`, 'utf8')); return typeof b.version === 'string' && typeof b.code === 'string' ? b : null; } catch { return null; }
+}
 function programLine(ctx, kind) {
   if (!ctx.standalone) return `"${ctx.self[0]}" "${ctx.self[1]}" %command%`;
   const dest = ctx.pl.programCopy(kind);
   let here = process.execPath;
   try { here = fs.realpathSync(here); } catch { /* keep */ }
   if (path.resolve(here) !== path.resolve(dest)) {
+    // A newly downloaded program replaces an older (or different) copy; an older program never replaces a newer copy.
+    const there = fs.existsSync(dest) ? copyBuild(dest) : null;
+    if (there && P.compareBuild(there) === 'newer') {
+      ctx.log(`kept the program at ${dest}: it is newer (version ${there.version}) than this one (version ${P.modBuild().version})`);
+      return `"${dest}" %command%`;
+    }
     try {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       const tmp = `${dest}.new`;
       fs.copyFileSync(here, tmp);
       fs.chmodSync(tmp, 0o755);
       P.retryBusy(() => fs.renameSync(tmp, dest));
-      ctx.log(`copied the program to ${dest} for Steam's launch option`);
+      fs.writeFileSync(`${dest}.version.json`, `${JSON.stringify(P.modBuild())}\n`);
+      ctx.log(`copied the program (version ${P.modBuild().version}) to ${dest} for Steam's launch option${fs.existsSync(dest) && there ? `, replacing version ${there.version}` : ''}`);
     } catch (e) { ctx.log(`could not copy the program to ${dest}: ${e.message}`); if (!fs.existsSync(dest)) return `"${here}" %command%`; }
+  } else if (!copyBuild(dest) || P.compareBuild(copyBuild(dest)) !== 'same') {
+    try { fs.writeFileSync(`${dest}.version.json`, `${JSON.stringify(P.modBuild())}\n`); } catch { /* only a note */ }
   }
   return `"${dest}" %command%`;
 }
@@ -169,17 +183,28 @@ export async function statusAction(ctx, ui) {
   const b = s.ours ?? s.original;
   if (b) lines.push(`Backup of the original game files: ${b.dir}`);
   else if (s.modded) lines.push('No backup of this game version\'s original files was found here.');
+  const mine = P.modBuild();
   if (s.modded && s.consistent) {
+    const cmp = P.compareBuild(s.build, mine);
+    lines.push(`Mod in the game: ${P.describeBuild(s.build)}. This program: version ${mine.version}.`);
+    lines.push({
+      same: 'The mod in the game is up to date.',
+      older: `A newer version of the mod (${mine.version}) is in this program: choose "Install the mod" to update the game.`,
+      different: `This program has a different build of version ${mine.version}: choose "Install the mod" to put it into the game.`,
+      newer: 'The game has a newer version of the mod than this program. Nothing needs doing; to change settings, use the newer program.',
+    }[cmp]);
     let cfg = null;
     try { cfg = readSettings(ctx.pl.settings); } catch (e) { lines.push(plain(e)); }
-    if (cfg) lines.push(P.sameConfig(s.config, cfg) ? 'The settings in the game match your settings file.' : 'Your settings file has changed since the mod was installed: choose "Install the mod" to put the new settings into the game.');
-  }
+    if (cfg && cmp !== 'newer') lines.push(P.sameConfig(s.config, cfg) ? 'The settings in the game match your settings file.' : 'Your settings file has changed since the mod was installed: choose "Install the mod" to put the new settings into the game.');
+  } else lines.push(`This program: mod version ${mine.version}.`);
   lines.push(`Settings file: ${ctx.pl.settings}`, `Log: ${ctx.pl.log}`);
   if (s.modded && s.consistent && ctx.standalone) {
-    lines.push('', fs.existsSync(ctx.pl.programCopy(g.kind)) ? launchHelp(ctx, `"${ctx.pl.programCopy(g.kind)}" %command%`)
+    const copy = ctx.pl.programCopy(g.kind), cb = fs.existsSync(copy) ? copyBuild(copy) : null;
+    if (fs.existsSync(copy) && P.compareBuild(cb, mine) === 'older') lines.push(`The program Steam's launch option uses is older (${P.describeBuild(cb)}): choose "Install the mod" in this program to replace it.`);
+    lines.push('', fs.existsSync(copy) ? launchHelp(ctx, `"${copy}" %command%`)
       : 'To have the mod put back by itself after game updates, choose "Install the mod": it sets up the program for Steam\'s launch option and shows the line to paste.');
   }
-  ctx.log(`status: ${g.dir}: consistent=${s.consistent} modded=${s.modded} header=${s.header.hash} backup=${b ? b.dir : 'none'}`);
+  ctx.log(`status: ${g.dir}: consistent=${s.consistent} modded=${s.modded} mod=${s.build ? `${s.build.version}/${s.build.code}` : 'none or 1.0.0'} program=${mine.version}/${mine.code} header=${s.header.hash} backup=${b ? b.dir : 'none'}`);
   return { ok: true, state: s.consistent ? (s.modded ? 'modded' : 'original') : 'inconsistent', text: lines.join('\n') };
 }
 
@@ -193,17 +218,29 @@ export async function installAction(ctx, ui, { yes = false } = {}) {
       const r = await P.repair({ game: g.dir, backup: ctx.roots() }).catch(e => { throw e; });
       if (r.changed) s = await P.inspect({ game: g.dir, backup: ctx.roots() });
     }
-    if (s.modded) {
-      if (P.sameConfig(s.config, config)) {
-        if (s.ours && !s.ours.primary) await P.adoptBackup(s.ours, ctx.roots()); // a backup from an earlier version: keep a copy with ours
-        const line = launchOption(ctx, g.kind);
-        return { ok: true, text: `The mod is already installed, with your current settings.\n\n${launchHelp(ctx, line)}` };
-      }
-      if (!s.ours) return { ok: false, text: 'The mod is installed, but with other settings, and there is no backup here to reinstall from. Your settings file wasn\'t applied.' };
-      if (!yes && ui && !await ui.confirm(TITLE, 'Your settings file has changed. Put the new settings into the game? (The mod is removed and installed again; about a minute.)')) return { ok: false, text: 'Nothing was changed.' };
-      P.assertGameNotRunning();
-      await P.revert({ game: g.dir, backup: ctx.roots() });
-    } else if (!yes && ui && !await ui.confirm(TITLE, `Install the mod into World League Football?\n\nGame folder: ${g.dir}\n\nTwo game files are changed. The originals are backed up first to:\n${ctx.pl.backups}\n\nThis takes about a minute.`)) {
+    const plan = P.modPlan(s, config);
+    if (plan.act === 'keep') {
+      ctx.log(`install: ${plan.why}`);
+      return { ok: false, text: `The game already has a newer version of the mod (${s.build.version}) than this program (${P.modBuild().version}). Nothing was changed.\n\nTo change anything, download the newest program from the mod's Releases page and use that one.` };
+    }
+    if (plan.act === 'none') {
+      if (s.ours && !s.ours.primary) await P.adoptBackup(s.ours, ctx.roots()); // a backup from an earlier version: keep a copy with ours
+      const line = launchOption(ctx, g.kind);
+      return { ok: true, text: `The mod is already installed and up to date (version ${s.build.version}), with your current settings.\n\n${launchHelp(ctx, line)}` };
+    }
+    if (plan.act === 'update') {
+      if (!s.ours) return { ok: false, text: plan.reason === 'code' ? `The game has an older version of the mod (${P.describeBuild(s.build)}), but there is no backup of the game's original files here to update from. Nothing was changed.`
+        : 'The mod is installed, but with other settings, and there is no backup here to reinstall from. Your settings file wasn\'t applied.' };
+      const ask = plan.reason === 'code' ? `Update the mod in the game from ${P.describeBuild(s.build)} to version ${P.modBuild().version}? (About a minute.)` : 'Your settings file has changed. Put the new settings into the game? (About a minute.)';
+      if (!yes && ui && !await ui.confirm(TITLE, ask)) return { ok: false, text: 'Nothing was changed.' };
+      const done = ui && ui.busy ? ui.busy('Updating the mod... this takes about a minute.') : () => {};
+      let r;
+      try { r = await P.update({ game: g.dir, backup: ctx.roots(), config: ctx.pl.settings, work: ctx.pl.work }); } finally { done(); }
+      ctx.log(`install: ${plan.why}: updated ${g.dir}, header ${r.headerHash}, backup ${r.backupDir}`);
+      const line = launchOption(ctx, g.kind);
+      return { ok: true, text: `${plan.reason === 'code' ? `The mod is updated to version ${P.modBuild().version}.` : 'The new settings are in the game.'} Start the game from Steam as usual; open the mod panel in the game with ${config.hotkey}.\n\n${launchHelp(ctx, line)}` };
+    }
+    if (!yes && ui && !await ui.confirm(TITLE, `Install the mod into World League Football?\n\nGame folder: ${g.dir}\n\nTwo game files are changed. The originals are backed up first to:\n${ctx.pl.backups}\n\nThis takes about a minute.`)) {
       return { ok: false, text: 'Nothing was changed.' };
     }
     const done = ui && ui.busy ? ui.busy('Installing the mod... this takes about a minute.') : () => {};

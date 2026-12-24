@@ -341,6 +341,76 @@ export function panelSource() {
   return typeof WLF_PANEL_SOURCE === 'string' ? WLF_PANEL_SOURCE : fs.readFileSync(path.join(PROJECT, 'src', 'wlf-mod.js'), 'utf8');
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// Which mod is in the game. Every install carries the mod's version and a fingerprint of its code in a comment at the top of
+// dist/assets/wlf-mod.js. Installs made by 1.0.0 have no such comment: they count as older than any version that has one.
+
+const CONFIG_RE = /\/\*WLF_MOD_CONFIG_START\*\/[\s\S]*?\/\*WLF_MOD_CONFIG_END\*\//;
+const BUILD_RE = /^\/\* WLF_MOD_BUILD (\{[^\n]*?\}) \*\//;
+
+/** This program's (or this checkout's) mod version. */
+export function modVersion() {
+  // eslint-disable-next-line no-undef
+  if (typeof WLF_MOD_VERSION === 'string') return WLF_MOD_VERSION;
+  return JSON.parse(fs.readFileSync(path.join(PROJECT, 'package.json'), 'utf8')).version;
+}
+
+let builtHere = null;
+/**
+ * This program's mod: its version, and a fingerprint of everything it puts into the game (the panel without its settings, and
+ * every change it makes to the main script and index.html). Two programs with the same fingerprint install the same mod code.
+ */
+export function modBuild() {
+  if (builtHere) return builtHere;
+  const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
+    INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG];
+  builtHere = { version: modVersion(), code: sha256(JSON.stringify(parts)).slice(0, 16) };
+  return builtHere;
+}
+
+/** The mod in an installed archive: {version, code}, or null when it carries none (installed by 1.0.0, or not modded). */
+export function installedBuild(asarFile, header) {
+  const panel = readArchiveFile(asarFile, 'dist/assets/wlf-mod.js', header);
+  const m = panel && panel.toString('utf8').match(BUILD_RE);
+  try { const b = m ? JSON.parse(m[1]) : null; return b && typeof b.version === 'string' && typeof b.code === 'string' ? b : null; } catch { return null; }
+}
+
+/** Compares version numbers like 1.10.2 and 1.9.0: negative, zero or positive. */
+export function compareVersions(a, b) {
+  const n = v => (String(v).match(/^(\d+)\.(\d+)\.(\d+)/) ?? [0, 0, 0, 0]).slice(1, 4).map(Number);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+/** The mod in the game compared with this program's: 'same', 'older' (update it), 'newer' (leave it) or 'different' (same version). */
+export function compareBuild(installed, mine = modBuild()) {
+  if (!installed) return 'older';
+  const c = compareVersions(installed.version, mine.version);
+  if (c < 0) return 'older';
+  if (c > 0) return 'newer';
+  return installed.code === mine.code ? 'same' : 'different';
+}
+
+/** How a mod in the game is named for people. */
+export const describeBuild = b => (b ? `version ${b.version}` : 'version 1.0.0 (or earlier)');
+
+/**
+ * What to do with a game, given what inspect found and the settings (null when the settings file has a mistake):
+ *   install - the mod isn't in the game;     update - an older or different mod, or other settings, is in the game;
+ *   keep    - a newer mod is in the game (an older program never replaces it);     none - the game already has this mod.
+ * Returns { act, reason, why } (reason: 'code' or 'settings' for an update).
+ */
+export function modPlan(s, config, mine = modBuild()) {
+  if (!s.modded) return { act: 'install', why: 'the mod is not installed' };
+  const cmp = compareBuild(s.build, mine);
+  if (cmp === 'newer') return { act: 'keep', why: `the game has a newer mod (${describeBuild(s.build)}) than this program (version ${mine.version}); left as it is` };
+  if (cmp === 'older') return { act: 'update', reason: 'code', why: `the game has an older mod (${describeBuild(s.build)}); updating it to version ${mine.version}` };
+  if (cmp === 'different') return { act: 'update', reason: 'code', why: `the game has a different build of mod version ${mine.version} (${s.build.code}); updating it to this program's (${mine.code})` };
+  if (config && !sameConfig(s.config, config)) return { act: 'update', reason: 'settings', why: 'the settings file changed' };
+  return { act: 'none', why: `the mod in the game is up to date (version ${mine.version})` };
+}
+
 /** The settings built into an installed (modded) archive, or null. */
 export function installedConfig(asarFile) {
   const panel = readArchiveFile(asarFile, 'dist/assets/wlf-mod.js');
@@ -356,9 +426,9 @@ export function sameConfig(a, b) {
 
 export function buildPanel(config) {
   const src = panelSource();
-  const re = /\/\*WLF_MOD_CONFIG_START\*\/[\s\S]*?\/\*WLF_MOD_CONFIG_END\*\//;
-  if (!re.test(src)) refuse('src/wlf-mod.js: config markers missing');
-  return src.replace(re, () => `/*WLF_MOD_CONFIG_START*/${JSON.stringify(config)}/*WLF_MOD_CONFIG_END*/`);
+  if (!CONFIG_RE.test(src)) refuse('src/wlf-mod.js: config markers missing');
+  return `/* WLF_MOD_BUILD ${JSON.stringify(modBuild())} */\n`
+    + src.replace(CONFIG_RE, () => `/*WLF_MOD_CONFIG_START*/${JSON.stringify(config)}/*WLF_MOD_CONFIG_END*/`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -469,7 +539,16 @@ export async function makeBackup(gameDir, backupRoot) {
   if (fs.existsSync(manifestFile)) {
     const m = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
     if (m.original.asar.sha256 !== asarSha || m.original.exe.sha256 !== exeSha) refuse(`backup ${dir} exists but holds different files`);
-    if (await sha256File(bAsar) !== asarSha || await sha256File(bExe) !== exeSha) refuse(`backup ${dir} is damaged (hash mismatch)`);
+    if (await sha256File(bAsar) !== asarSha || await sha256File(bExe) !== exeSha) {
+      // The game holds exactly the original files this backup recorded (same SHA-256), so copy them again over the damaged ones.
+      log(`backup: ${dir} is damaged (hash mismatch); copying the originals again from the game, which match its record`);
+      for (const [from, to, want] of [[p.asar, bAsar, asarSha], [p.exe, bExe, exeSha]]) {
+        const tmp = `${to}.wlf-tmp`;
+        fs.copyFileSync(from, tmp);
+        if (await sha256File(tmp) !== want) { fs.rmSync(tmp, { force: true }); refuse(`backup ${dir} is damaged (hash mismatch), and copying the originals again failed`); }
+        fs.renameSync(tmp, to);
+      }
+    }
     return { dir, manifest: m, reused: true };
   }
   fs.mkdirSync(dir, { recursive: true });
@@ -547,7 +626,8 @@ export async function inspect({ game, backup, hash = true }) {
   const consistent = embedded === header.hash;
   let version = null;
   try { version = JSON.parse(readArchiveFile(p.asar, 'package.json', header).toString('utf8')).version; } catch { /* unknown */ }
-  const out = { p, header, embedded, exeBuf, modded, consistent, version, config: modded ? installedConfig(p.asar) : null, ours: null, original: null };
+  const out = { p, header, embedded, exeBuf, modded, consistent, version, config: modded ? installedConfig(p.asar) : null,
+    build: modded ? installedBuild(p.asar, header) : null, ours: null, original: null };
   if (hash) {
     out.asarSha = await sha256File(p.asar); out.exeSha = sha256(exeBuf);
     const all = backupManifests(backup);
@@ -558,7 +638,7 @@ export async function inspect({ game, backup, hash = true }) {
 }
 
 export async function status({ game, backup }) {
-  const { header, embedded, exeBuf, modded, consistent, ours, original } = await inspect({ game, backup });
+  const { header, embedded, exeBuf, modded, consistent, ours, original, build } = await inspect({ game, backup });
   let state;
   if (!consistent) state = 'INCONSISTENT: archive and exe hash do not match (the game will refuse to start). Run revert, or Steam "Verify integrity of game files".';
   else if (modded && ours) state = `MODDED (applied by this tool; backup ${path.relative(PROJECT, ours.dir) || ours.dir})`;
@@ -570,6 +650,11 @@ export async function status({ game, backup }) {
   log(`exe expects : ${embedded}`);
   log(`fuses       : ${exeFuses(exeBuf)}`);
   log(`state       : ${state}`);
+  if (modded) {
+    const mine = modBuild(), cmp = compareBuild(build, mine);
+    log(`mod in game : ${describeBuild(build)}${build ? ` (${build.code})` : ''}; this checkout: version ${mine.version} (${mine.code}): `
+      + ({ same: 'up to date', older: 'older, run update', different: 'a different build, run update', newer: 'newer than this checkout; leave it' })[cmp]);
+  }
   return { modded, consistent, ours: !!ours, original: !!original };
 }
 
@@ -596,13 +681,14 @@ export async function apply({ game, backup, config: configFile, work }) {
   }
 }
 
-async function applyFromBackup({ game, p, config, header, exeOrig, integ, b, work }) {
+async function applyFromBackup({ game, p, source = p.asar, config, header, exeOrig, integ, b, work }) {
   // 3. Extract, check every anchor, patch.
   fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
   const src = path.join(work, 'src'), out = path.join(work, 'out');
   fs.mkdirSync(out, { recursive: true });
   log('extracting archive...');
-  asar.extractAll(p.asar, src);
+  asar.uncacheAll(); // the archive library caches each archive's table of contents by path; a file replaced at that path must be read afresh
+  asar.extractAll(source, src);
   const assets = path.join(src, 'dist', 'assets');
   const candidates = fs.readdirSync(assets).filter(f => f.endsWith('.js')).filter(f => fs.readFileSync(path.join(assets, f), 'utf8').includes(HOOK_ANCHOR));
   if (candidates.length !== 1) refuse(`expected exactly one script with ${HOOK_ANCHOR}, found ${candidates.length}`);
@@ -671,6 +757,44 @@ async function applyFromBackup({ game, p, config, header, exeOrig, integ, b, wor
   return { asarSha, exeSha, headerHash: newHeader.hash, backupDir: b.dir };
 }
 
+/**
+ * Replaces the mod in the game with this program's (another version or build, or other settings). The new files are built from the
+ * verified backup of this game version's originals, without touching the game; only then are they swapped in, as an install does.
+ * So if anything fails before the swap, the game keeps the mod it had; if the swap itself fails, the originals are put back. Either
+ * way the game's archive and exe still match, and the game starts.
+ */
+export async function update({ game, backup, config: configFile, work }) {
+  const p = paths(game);
+  const config = loadConfig(configFile);
+  log(`config: ${JSON.stringify(config)}`);
+  const now = readHeader(p.asar), exeNow = fs.readFileSync(p.exe);
+  if (exeIntegrity(exeNow).hash !== now.hash) refuse('update: the archive does not match the exe hash; run repair, or Steam "Verify integrity of game files"');
+  if (!archiveHasMod(p.asar)) refuse('update: the mod is not in the game (apply installs it)');
+  assertGameNotRunning();
+  const asarSha = await sha256File(p.asar), exeSha = sha256(exeNow);
+  let found = backupManifests(backup).find(x => x.m.patched && x.m.patched.asar.sha256 === asarSha && x.m.patched.exe.sha256 === exeSha);
+  if (!found) refuse('update: the installed files match no backup here, so the originals to build from are missing. Nothing changed.');
+  found = await adoptBackup(found, backup);
+  const b = { dir: found.dir, manifest: found.m };
+  const bAsar = path.join(b.dir, 'app.asar'), bExe = path.join(b.dir, EXE_NAME);
+  if (await sha256File(bAsar) !== b.manifest.original.asar.sha256 || await sha256File(bExe) !== b.manifest.original.exe.sha256) refuse(`backup ${b.dir} is damaged (hash mismatch); not updating. Nothing changed.`);
+  const exeOrig = fs.readFileSync(bExe), integ = exeIntegrity(exeOrig), header = readHeader(bAsar);
+  const fuses = exeFuses(exeOrig);
+  if (fuses[4] !== '1' || fuses[5] !== '1') refuse(`exe fuses changed since the investigation (${fuses}); stopping`);
+  if (integ.hash !== header.hash) refuse(`backup ${b.dir}: its archive does not match its exe`);
+  log(`update: building the new mod from the original files in ${b.dir} (checked by SHA-256); the game is not touched until the swap`);
+  try {
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+    const orig = path.join(work, 'orig'), source = path.join(orig, 'app.asar');
+    fs.mkdirSync(orig, { recursive: true });
+    try { fs.linkSync(bAsar, source); } catch { copyFileSynced(bAsar, source); } // read only; a link saves copying the archive
+    if (fs.existsSync(p.unpacked)) fs.cpSync(p.unpacked, `${source}.unpacked`, { recursive: true }); // the mod never changes these
+    return await applyFromBackup({ game, p, source, config, header, exeOrig, integ, b, work: path.join(work, 'build') });
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 export async function verify({ game, quiet = false, expect = null }) {
   const p = paths(game);
   const header = readHeader(p.asar);
@@ -687,12 +811,16 @@ export async function verify({ game, quiet = false, expect = null }) {
   if (countOf(main, HOOK_CODE) !== 1) refuse('verify: the pre-match hook is not this build\'s');
   if (countOf(main, ADVANCE_CODE) !== 1) refuse('verify: the calendar advance trigger is not this build\'s');
   if (countOf(main, SETTLE_CODE) !== 1) refuse('verify: the career load trigger is not this build\'s');
+  if (countOf(main, AFTER_MATCH_CODE) !== 1) refuse('verify: the after-match step is not this build\'s');
+  if (countOf(main, '__wlfModInjury=') !== 1) refuse('verify: the injury line is missing');
   const panel = readArchiveFile(p.asar, 'dist/assets/wlf-mod.js', hdr);
   if (!panel || !panel.toString('utf8').includes('installPreMatch(globalThis')) refuse('verify: the panel does not register the pre-match bless');
+  const build = installedBuild(p.asar, hdr);
+  if (compareBuild(build) !== 'same') refuse(`verify: the mod in the game is ${describeBuild(build)}${build ? ` (${build.code})` : ''}, not this one (version ${modBuild().version}, ${modBuild().code})`);
   if (expect) {
     if (await sha256File(p.asar) !== expect.asarSha || sha256(exeBuf) !== expect.exeSha) refuse('verify: installed files are not the ones staged');
   }
-  if (!quiet) log(`verify: OK. exe hash matches header ${header.hash}; ${files} files pass integrity; hook in ${mains[0]}; panel present.`);
+  if (!quiet) log(`verify: OK. exe hash matches header ${header.hash}; ${files} files pass integrity; hook in ${mains[0]}; panel present; mod version ${build.version} (${build.code}).`);
   return { files, main: mains[0] };
 }
 
@@ -774,10 +902,10 @@ function parseArgs(argv) {
 
 export async function cli(argv) {
   const args = parseArgs(argv);
-  const cmds = { status, backup: async a => { assertGameNotRunning(); const b = await makeBackup(a.game, a.backup); log(`backup ${b.reused ? 're-checked' : 'made and checked'}: ${b.dir}`); }, apply, revert, verify,
+  const cmds = { status, update, backup: async a => { assertGameNotRunning(); const b = await makeBackup(a.game, a.backup); log(`backup ${b.reused ? 're-checked' : 'made and checked'}: ${b.dir}`); }, apply, revert, verify,
     repair: async a => { const r = await repair(a); if (!r.changed) log('repair: the archive and the exe match; nothing to do.'); } };
   if (cmds[args.cmd] && !args.game) refuse('no game folder: pass --game DIR, or set WLF_MOD_GAME_DIR, or put {"gameDir": "..."} in local.json');
-  if (!cmds[args.cmd]) { log('usage: node tools/patch.mjs status|backup|apply|revert|verify|repair [--game DIR] [--backup DIR] [--config FILE]'); process.exit(2); }
+  if (!cmds[args.cmd]) { log('usage: node tools/patch.mjs status|backup|apply|update|revert|verify|repair [--game DIR] [--backup DIR] [--config FILE]'); process.exit(2); }
   await cmds[args.cmd](args);
 }
 

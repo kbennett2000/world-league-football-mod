@@ -5,12 +5,14 @@
 // Proves: an already-modded copy starts at once; an unmodded build is backed up, applied and verified, then started; a broken
 // anchor, an error, a time limit or a missing node still start the game, unmodded, with the reason logged and notified; the game
 // command's arguments arrive exactly; its exit code comes back; a stop request during the install step finishes the install; a
-// half-finished install is repaired.
+// half-finished install is repaired; an older or different mod in the game (also a 1.0.0 install, and a code-only change with the
+// same settings) is updated; a newer one is left alone; a failed update still starts the game with the mod it had.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as asar from '@electron/asar';
 import * as P from '../tools/patch.mjs';
+import { reinstallAs, AS_BUILD } from './fixtures/fake-game.mjs';
 
 const ROOT = path.join(P.PROJECT, '.work', 'launch');
 const WRAPPER = path.join(P.PROJECT, 'tools', 'wlf-launch.sh');
@@ -113,7 +115,7 @@ async function main() {
   check(r.code === 0 && r.started, '(1) unmodded build: the game starts', `exit ${r.code}`);
   check(argsExact(r, A), '(1) arguments reach the game exactly (spaces, empty, quotes, newline, $, *, unicode, ;)');
   check(r.preload === '/steam/fake-overlay.so', "(1) Steam's LD_PRELOAD still reaches the game (only node and notify-send run without it)");
-  check(P.archiveHasMod(A.asar) && consistent(A), '(1) the copy is modded and the exe matches the archive');
+  check(P.archiveHasMod(A.asar) && consistent(A), '(1) the copy is modded and the exe matches the archive', P.archiveHasMod(A.asar) ? '' : `log: ${r.log.slice(-600)} stderr: ${String(r.stderr).slice(-400)}`);
   let v; try { v = await P.verify({ game: A.game, quiet: true }); } catch (e) { v = null; console.log(e.message); }
   check(!!v, '(1) patch.mjs verify passes on the result');
   const bdirs = fs.readdirSync(path.join(ROOT, 'a', 'backup'));
@@ -136,6 +138,33 @@ async function main() {
   check(JSON.stringify(await shaPair(A)) === JSON.stringify(modA), '(2) nothing in the copy changed');
   check(r.notify === null && /already modded/.test(r.log), '(2) no notification; the log says already modded');
   check(Math.max(...times) < 3000, '(2) the check adds little to startup', `${times.join(', ')} ms`);
+
+  // 8. Which mod is in the game (same rule as the program): update an older or different one, keep a newer one.
+  const mine = P.modBuild(), aBackup = path.join(ROOT, 'a', 'backup');
+  check(JSON.stringify(P.installedBuild(A.asar)) === JSON.stringify(mine), '(8) the install carries this checkout\'s version stamp', `${mine.version} ${mine.code}`);
+  for (const [kind, label] of [['different', 'a code-only change with the same settings'], ['v100', 'a 1.0.0 install (no version stamp), same settings'], ['older', 'an older version']]) {
+    await reinstallAs(A.game, aBackup, AS_BUILD[kind]);
+    r = launch(A, 'a');
+    check(r.code === 0 && r.started && argsExact(r, A) && /mod updated and verified/.test(r.log) && JSON.stringify(await shaPair(A)) === JSON.stringify(modA) && r.notify === null,
+      `(8) ${label}: updated before the game starts, byte-identical to a fresh install`, r.log.trim().split('\n').slice(-3).join(' | ').slice(0, 400));
+  }
+  await reinstallAs(A.game, aBackup, AS_BUILD.newer);
+  const newerA = await shaPair(A);
+  r = launch(A, 'a');
+  check(r.code === 0 && r.started && argsExact(r, A) && JSON.stringify(await shaPair(A)) === JSON.stringify(newerA) && /newer mod \(version 9\.9\.9\)/.test(r.log) && r.notify === null,
+    '(8) a newer mod in the game: left alone, the game starts');
+  await reinstallAs(A.game, aBackup, AS_BUILD.older);
+  const olderA = await shaPair(A);
+  const bDir = path.join(aBackup, fs.readdirSync(aBackup)[0]), bAsar = path.join(bDir, 'app.asar');
+  fs.appendFileSync(bAsar, 'damage');
+  r = launch(A, 'a');
+  check(r.code === 0 && r.started && argsExact(r, A) && JSON.stringify(await shaPair(A)) === JSON.stringify(olderA) && consistent(A) && /FAILED: .*damaged.*with the mod it already had/.test(r.log) && /mod not updated/.test(r.notify || '') && /started with the mod it already had/.test(r.notify || ''),
+    '(8) a failed update (damaged backup): the game starts with the mod it had, files unchanged, logged and notified');
+  fs.truncateSync(bAsar, fs.statSync(bAsar).size - 'damage'.length);
+  r = launch(A, 'a');
+  const upd = [];
+  for (let i = 0; i < 3; i++) { r = launch(A, 'a'); upd.push(r.ms); }
+  check(r.code === 0 && JSON.stringify(await shaPair(A)) === JSON.stringify(modA) && /already modded, up to date/.test(r.log), '(8) repaired backup: updated again; then up to date and left alone', `${upd.join(', ')} ms per start`);
 
   // 3. A half-finished install (archive swapped, exe not): repaired, then applied, then the game starts.
   fs.copyFileSync(SRC.exe, A.exe);

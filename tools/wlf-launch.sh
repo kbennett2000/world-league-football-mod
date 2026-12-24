@@ -28,11 +28,12 @@ LOG=${WLF_MOD_LAUNCH_LOG:-$PROJECT/wlf-launch.log}
 # Helper programs run without Steam's library overrides (they are for the game, not for node or notify-send).
 host() { env -u LD_PRELOAD -u LD_LIBRARY_PATH "$@"; }
 log() { printf '%s [launch %s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >>"$LOG" 2>/dev/null; }
-notify() {
-  local bus=${DBUS_SESSION_BUS_ADDRESS:-}
+notify() {  # $1 the reason; $2 "kept" when the game still has the mod it had (an update failed)
+  local bus=${DBUS_SESSION_BUS_ADDRESS:-} title="World League Football: mod not applied" how="without the mod"
+  [ "${2:-}" = kept ] && title="World League Football: mod not updated" && how="with the mod it already had"
   [ -z "$bus" ] && [ -S "/run/user/$(id -u)/bus" ] && bus="unix:path=/run/user/$(id -u)/bus"
   ( DBUS_SESSION_BUS_ADDRESS=$bus host timeout 10 "$NOTIFY" -a "World League Football mod" -u critical \
-      "World League Football: mod not applied" "$1 The game started without the mod. Details: $LOG" >/dev/null 2>&1 & ) 2>/dev/null
+      "$title" "$1 The game started $how. Details: $LOG" >/dev/null 2>&1 & ) 2>/dev/null
 }
 
 # Keep the log small: past 1 MB the old part moves to wlf-launch.log.old.
@@ -74,9 +75,12 @@ fi
 ms=$(( ($(date +%s%N) - start) / 1000000 ))
 
 if [ -n "$reason" ]; then
+  kept=""
+  case $reason in "[kept] "*) kept=kept; reason=${reason#"[kept] "} ;; esac
   case $reason in *.|*\)) ;; *) reason="$reason." ;; esac
-  log "FAILED: $reason Starting the game without the mod (check took ${ms} ms)."
-  notify "$reason"
+  if [ -n "$kept" ]; then log "FAILED: $reason Starting the game with the mod it already had (check took ${ms} ms)."
+  else log "FAILED: $reason Starting the game without the mod (check took ${ms} ms)."; fi
+  notify "$reason" "$kept"
 else
   log "ok: starting the game (check took ${ms} ms)"
 fi

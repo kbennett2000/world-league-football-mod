@@ -4,8 +4,13 @@
 //   node tools/wlf-auto.mjs [the game command...]     (the game command is only read, to check which install is being started)
 //
 // Decision:
-//   - the installed archive already carries the mod and matches the exe   -> nothing to do (fast: reads the archive header, the
-//     exe's embedded hash and index.html; no full-file hashing);
+//   - the installed archive carries this checkout's mod (same version and code fingerprint) with the settings in
+//     wlf-mod.config.json -> nothing to do (fast: reads the archive header, the exe's embedded hash and the panel's first line and
+//     settings; no full-file hashing);
+//   - it carries an older or different mod (an earlier version, including 1.0.0, which has no version), or other settings
+//                                                                           -> `update`: builds this checkout's mod from the verified
+//     backup of the originals, swaps it in and verifies (if anything fails first, the game keeps the mod it had);
+//   - it carries a newer mod than this checkout                             -> left alone (an older checkout never replaces it);
 //   - the archive and the exe don't match                                   -> `repair` if it is a half-finished install by this
 //     tool (puts the originals back, then applies), otherwise give up;
 //   - an original, unmodded build                                           -> `apply` (backs up the originals to ./backup, applies,
@@ -38,7 +43,10 @@ function done(ok, reason) {
   try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* best effort */ }
   if (ok) { say(`${reason} (${secs()})`); process.exit(0); }
   say(`FAILED after ${secs()}: ${reason}`);
-  if (reasonFile) { try { fs.writeFileSync(reasonFile, reason.split('\n')[0].slice(0, 300)); } catch { /* best effort */ } }
+  // "[kept] " tells the wrapper the game still has a mod (an update failed), so its notice doesn't say "without the mod".
+  let kept = false;
+  try { kept = P.archiveHasMod(P.paths(game).asar); } catch { /* unknown */ }
+  if (reasonFile) { try { fs.writeFileSync(reasonFile, (kept ? '[kept] ' : '') + reason.split('\n')[0].slice(0, 300)); } catch { /* best effort */ } }
   process.exit(2);
 }
 
@@ -73,7 +81,20 @@ async function main() {
     embedded = P.exeIntegrity(fs.readFileSync(p.exe)).hash;
     if (embedded !== header.hash) return done(false, 'the archive and the exe still do not match after repair');
   }
-  if (P.archiveHasMod(p.asar)) return done(true, `already modded (header ${header.hash.slice(0, 12)}); starting the game`);
+  if (P.archiveHasMod(p.asar)) {
+    const s = { modded: true, build: P.installedBuild(p.asar, header), config: P.installedConfig(p.asar) };
+    let cfg = null;
+    try { cfg = P.loadConfig(config); } catch (e) { say(`settings: ${e.message}`); }
+    const plan = P.modPlan(s, cfg);
+    say(`check: ${Date.now() - t0} ms to read the game's mod version and settings`);
+    if (plan.act === 'none') return done(true, `already modded, up to date (mod version ${s.build.version}, header ${header.hash.slice(0, 12)})${cfg ? '' : '; the settings file has a mistake, so the installed settings were kept'}; starting the game`);
+    if (plan.act === 'keep') return done(true, `${plan.why}; starting the game`);
+    if (!cfg) return done(false, `config ${config}: the settings file has a mistake, so the mod in the game could not be updated (${plan.why})`);
+    say(`${plan.why}: updating`);
+    const r = await P.update({ game, backup, config, work });
+    if (stopAsked) say('the update finished after the time limit; the mod is in place');
+    return done(true, `mod updated and verified (${plan.why}; header ${r.headerHash.slice(0, 12)}, backup ${path.relative(P.PROJECT, r.backupDir) || r.backupDir})`);
+  }
   say(`new unmodded build (header ${header.hash.slice(0, 12)}): backing up, applying and verifying`);
   const r = await P.apply({ game, backup, config, work });
   if (stopAsked) say('the install step finished after the time limit; the mod is in place');

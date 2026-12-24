@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as P from '../src/patcher.mjs';
-import { makeGame, copyGame, makeLinuxSteam, makeSteamAt } from './fixtures/fake-game.mjs';
+import { makeGame, copyGame, makeLinuxSteam, makeSteamAt, reinstallAs, AS_BUILD } from './fixtures/fake-game.mjs';
 
 const IS_WIN = process.platform === 'win32';
 const RUNNABLE = IS_WIN || !!process.env.WLF_MOD_E2E_RUNNABLE;
@@ -38,6 +38,7 @@ const check = (cond, name, detail = '') => {
 const skip = (name, why) => { skipped++; console.log(`SKIP  ${name}: ${why}`); };
 const sha = async d => `${await P.sha256File(d.asar)}/${await P.sha256File(d.exe)}`;
 const consistent = d => P.exeIntegrity(fs.readFileSync(d.exe)).hash === P.readHeader(d.asar).hash;
+const G_TIMES = [], G_CHECKS = [];
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // Overwrites a game file the test's fake game has just run from: Linux can report it busy (ETXTBSY) for a moment after the program
 // exits, and Windows Defender may be scanning it.
@@ -313,6 +314,90 @@ async function main() {
   check(r.code === 0 && await sha(DG) === orig, '(D2) remove works from that backup: original files back, byte-identical');
   check(legacyManifest() === lm && fs.readdirSync(path.join(D.data, 'backups')).length === 1, '(D2) the old backup is untouched; it was copied into the per-user folder');
 
+  // G: which mod is in the game. The program updates an older or different mod (also one from 1.0.0, which has no version stamp,
+  // and a code-only change with the same settings), by Install and by the launch option; it never replaces a newer one; an
+  // up-to-date game is left alone; a failed update leaves a game that starts. Install also replaces an older launch-option copy.
+  {
+    const H = home('g');
+    const gDir = steamFor(H, { gameIn: 0 });
+    const GG = copyGame(SRC.game, gDir);
+    r = run(H, ['install', '--yes']);
+    const mine = P.modBuild();
+    check(r.code === 0 && JSON.stringify(P.installedBuild(GG.asar)) === JSON.stringify(mine), `(G0) an install carries the mod's version stamp (version ${mine.version}, ${mine.code})`);
+    const current = await sha(GG);
+    const roots = [path.join(H.data, 'backups')];
+    const backupsNow = () => fs.readdirSync(roots[0]).flatMap(x => ['app.asar', P.EXE_NAME].map(f => P.sha256(fs.readFileSync(path.join(roots[0], x, f))))).join();
+    const originals = backupsNow();
+    const wrapperG = STANDALONE ? [path.join(H.data, PROGRAM_NAME)] : PROGRAM;
+    const cmdG = steamCommand(GG.game);
+    const upToDate = async () => JSON.stringify(P.installedBuild(GG.asar)) === JSON.stringify(mine) && consistent(GG) && await sha(GG) === current;
+
+    await reinstallAs(GG.game, roots, AS_BUILD.different);
+    r = run(H, ['status']);
+    check(/Mod in the game: version /.test(r.out) && /different build of version/.test(r.out), '(G1) Check status: a different build of the same version is in the game, and says how to update', r.out.split('\n').filter(l => /Mod in the game|build of|newer|up to date/.test(l)).join(' | '));
+    r = run(H, ['install', '--yes']);
+    check(r.code === 0 && /updated to version/.test(r.out) && await upToDate(), '(G1) code-only change, same settings: Install updates the game, byte-identical to a fresh install', r.out.split('\n')[0]);
+    await reinstallAs(GG.game, roots, AS_BUILD.different);
+    r = run(H, cmdG, { program: wrapperG, cwd: GG.game });
+    check(r.code === 0 && JSON.stringify(r.args) === JSON.stringify(cmdG.slice(1)) && /mod updated and verified \(the game has a different build/.test(r.newLog) && await upToDate() && r.notify === null,
+      '(G2) code-only change, same settings: the launch option updates it, then starts the game', (r.newLog.match(/ok after [^\n]*/) || [r.newLog.slice(-300)])[0]);
+
+    await reinstallAs(GG.game, roots, AS_BUILD.v100);
+    r = run(H, ['status']);
+    check(/Mod in the game: version 1\.0\.0 \(or earlier\)/.test(r.out) && /A newer version of the mod \(/.test(r.out), '(G3) Check status names a 1.0.0 install and says a newer version is in the program');
+    r = run(H, cmdG, { program: wrapperG, cwd: GG.game });
+    check(r.code === 0 && r.args && /older mod \(version 1\.0\.0 \(or earlier\)\)/.test(r.newLog) && await upToDate(), '(G3) a 1.0.0 install with the same settings is updated by the launch option');
+    await reinstallAs(GG.game, roots, AS_BUILD.older);
+    r = run(H, ['install', '--yes']);
+    check(r.code === 0 && await upToDate(), '(G3) an older version is updated by Install');
+
+    const times = [], checks = [];
+    for (let i = 0; i < 3; i++) {
+      r = run(H, cmdG, { program: wrapperG, cwd: GG.game }); times.push(r.ms);
+      checks.push(Number(r.newLog.match(/check: (\d+) ms/)?.[1]));
+    }
+    check(r.code === 0 && r.args && /already modded, up to date/.test(r.newLog) && await upToDate(), '(G4) up to date: left untouched, the game starts', `whole start ${times.join(', ')} ms; the version check itself ${checks.join(', ')} ms`);
+    G_TIMES.push(...times); G_CHECKS.push(...checks);
+
+    await reinstallAs(GG.game, roots, AS_BUILD.newer);
+    const newer = await sha(GG);
+    r = run(H, cmdG, { program: wrapperG, cwd: GG.game });
+    check(r.code === 0 && JSON.stringify(r.args) === JSON.stringify(cmdG.slice(1)) && await sha(GG) === newer && /newer mod \(version 9\.9\.9\)/.test(r.newLog) && r.notify === null,
+      '(G5) a newer mod in the game: the launch option leaves it alone and starts the game');
+    r = run(H, ['install', '--yes']);
+    check(r.code !== 0 && /already has a newer version of the mod \(9\.9\.9\)/.test(r.out) && await sha(GG) === newer, '(G5) Install refuses to downgrade it, nothing changed', r.out.split('\n')[0]);
+    r = run(H, ['status']);
+    check(/The game has a newer version of the mod than this program/.test(r.out), '(G5) Check status says the game has the newer mod');
+
+    // a failed update: the backup of the originals damaged -> the game keeps its earlier mod, starts, and a notification says so
+    await reinstallAs(GG.game, roots, AS_BUILD.older);
+    const olderSha = await sha(GG);
+    const bAsar = path.join(roots[0], fs.readdirSync(roots[0])[0], 'app.asar'), good = fs.readFileSync(bAsar);
+    fs.appendFileSync(bAsar, 'damage');
+    r = run(H, cmdG, { program: wrapperG, cwd: GG.game });
+    check(r.code === 0 && JSON.stringify(r.args) === JSON.stringify(cmdG.slice(1)) && await sha(GG) === olderSha && consistent(GG), '(G6) a failed update (damaged backup): the game starts, with the mod it had, files unchanged');
+    check(!!r.notify && /mod not updated/.test(r.notify) && /with the mod it already had/.test(r.notify), '(G6) a notification says the mod was not updated and why', (r.notify || '').replace(/\n/g, ' | ').slice(0, 240));
+    fs.writeFileSync(bAsar, good);
+    r = run(H, cmdG, { program: wrapperG, cwd: GG.game });
+    check(r.code === 0 && await upToDate(), '(G6) with the backup whole again, the next start updates it');
+    check(backupsNow() === originals, '(G) the backed-up originals were never changed');
+
+    if (STANDALONE) {
+      // the launch-option copy: a newly downloaded program replaces an older copy; an older program never replaces a newer copy
+      const copyG = path.join(H.data, PROGRAM_NAME), note = `${copyG}.version.json`;
+      check(fs.existsSync(note) && JSON.parse(fs.readFileSync(note, 'utf8')).code === mine.code, '(G7) the launch-option copy has a version note beside it');
+      fs.writeFileSync(copyG, 'an older program'); fs.writeFileSync(note, JSON.stringify({ version: '1.0.0', code: 'old' }));
+      r = run(H, ['install', '--yes']);
+      check(fs.readFileSync(copyG).equals(fs.readFileSync(BIN)) && JSON.parse(fs.readFileSync(note, 'utf8')).version === mine.version, '(G7) Install in a newly downloaded program replaces an older launch-option copy');
+      fs.writeFileSync(copyG, 'an older program'); fs.rmSync(note);
+      r = run(H, ['install', '--yes']);
+      check(fs.readFileSync(copyG).equals(fs.readFileSync(BIN)), '(G7) ... also a copy made by 1.0.0 (no version note)');
+      fs.writeFileSync(copyG, 'a newer program'); fs.writeFileSync(note, JSON.stringify({ version: '9.9.9', code: 'new' }));
+      r = run(H, ['install', '--yes']);
+      check(fs.readFileSync(copyG, 'utf8') === 'a newer program', '(G7) an older program never replaces a newer launch-option copy');
+    }
+  }
+
   // E: no Steam at all: not found (and --game works).
   const E = home('e');
   r = run(E, ['status']);
@@ -340,6 +425,7 @@ async function main() {
   }
 
   console.log(`\nAt game start, an install adds ${(applyMs / 1000).toFixed(1)} s; an already-modded start adds ${Math.max(...times)} ms at most.`);
+  if (G_TIMES.length) console.log(`Up-to-date starts with the version check: ${Math.max(...G_TIMES)} ms at most for the whole start; the check itself ${Math.max(...G_CHECKS)} ms at most.`);
   console.log(`${passed} passed, ${failed} failed${skipped ? `, ${skipped} skipped` : ''}`);
 }
 

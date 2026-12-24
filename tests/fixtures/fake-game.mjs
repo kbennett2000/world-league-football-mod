@@ -107,3 +107,52 @@ export function makeSteamAt(steam, { extraLibs = [], gameIn = 0, installdir = 'W
   fs.writeFileSync(path.join(libs[gameIn], 'steamapps', `appmanifest_${P.APP_ID}.acf`), appManifest(installdir));
   return path.join(libs[gameIn], 'steamapps', 'common', installdir);
 }
+
+/** Ways to make an installed game look as if another build of the mod put it there (its panel's first line is its version stamp). */
+export const AS_BUILD = {
+  v100: s => s.replace(/^\/\* WLF_MOD_BUILD [^\n]*\*\/\n/, ''), // 1.0.0 had no stamp
+  older: s => s.replace(/^\/\* WLF_MOD_BUILD \{"version":"[^"]*"/, '/* WLF_MOD_BUILD {"version":"1.0.5"'),
+  different: s => s.replace(/("code":")[0-9a-f]+(")/, '$1000000000000beef$2'),
+  newer: s => s.replace(/^\/\* WLF_MOD_BUILD \{"version":"[^"]*"/, '/* WLF_MOD_BUILD {"version":"9.9.9"'),
+};
+
+/**
+ * Rewrites a modded game's panel with `change` (one of AS_BUILD), repacks the archive, writes its new hash into the exe, and
+ * records the result in the backup's manifest as the mod's install, as the build that made it would have. The game stays
+ * self-consistent (it would start).
+ */
+export async function reinstallAs(gameDir, backupRoots, change) {
+  const d = P.paths(gameDir);
+  const tmp = fs.mkdtempSync(path.join(path.dirname(d.asar), '.rewrite-'));
+  try {
+    const ex = path.join(tmp, 'x'), out = path.join(tmp, 'app.asar');
+    asar.uncacheAll();
+    asar.extractAll(d.asar, ex);
+    const f = path.join(ex, 'dist', 'assets', 'wlf-mod.js');
+    const before = fs.readFileSync(f, 'utf8'), after = change(before);
+    if (after === before) throw new Error('reinstallAs: the change did nothing');
+    fs.writeFileSync(f, after);
+    await asar.createPackageWithOptions(ex, out, { unpackDir: 'electron/stadiumConvert' });
+    const oldAsar = P.sha256(fs.readFileSync(d.asar)), oldExe = P.sha256(fs.readFileSync(d.exe));
+    fs.copyFileSync(out, d.asar);
+    const exe = fs.readFileSync(d.exe), integ = P.exeIntegrity(exe);
+    exe.write(P.readHeader(d.asar).hash, integ.offset, 'latin1');
+    fs.writeFileSync(d.exe, exe);
+    const newAsar = P.sha256(fs.readFileSync(d.asar)), newExe = P.sha256(exe);
+    let recorded = 0;
+    for (const root of [].concat(backupRoots)) {
+      if (!fs.existsSync(root)) continue;
+      for (const dir of fs.readdirSync(root)) {
+        const mf = path.join(root, dir, 'manifest.json');
+        if (!fs.existsSync(mf)) continue;
+        const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+        if (m.patched && m.patched.asar.sha256 === oldAsar && m.patched.exe.sha256 === oldExe) {
+          m.patched.asar.sha256 = newAsar; m.patched.exe.sha256 = newExe;
+          fs.writeFileSync(mf, JSON.stringify(m, null, 2) + '\n'); recorded++;
+        }
+      }
+    }
+    if (!recorded) throw new Error('reinstallAs: no backup recorded the install');
+    return { asar: newAsar, exe: newExe };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}

@@ -51,7 +51,22 @@ dialogs on Windows; kdialog or zenity on Linux, else a text menu in a terminal).
 `wlf-mod install|remove|status|settings [--game DIR] [--yes]`, `wlf-mod help`, `wlf-mod version`. The Windows program is a
 windowed program, so in a Windows terminal it prints nothing; every action also writes its outcome to the log. Any other arguments
 mean it was started by Steam's launch option (`"<program>" %command%`): it checks the game (and installs the mod if a game update
-removed it), then starts the game with Steam's command unchanged and returns the game's exit code.
+removed it, or updates an older one), then starts the game with Steam's command unchanged and returns the game's exit code.
+
+- **Which mod is in the game**: the installed `dist/assets/wlf-mod.js` starts with `/* WLF_MOD_BUILD {"version":"1.1.0","code":"…"} */`.
+  `code` is a 16-hex SHA-256 fingerprint of everything the mod puts into the game except the settings: the panel source (with its
+  settings block blanked), the store exposure, every wrapper's anchor and code, the injury line's patterns and template, and the
+  index.html tag (`modBuild()` in `src/patcher.mjs`). `compareBuild` gives `older` (no stamp, i.e. installed by 1.0.0, or a
+  lower version), `newer`, `same` or `different` (same version, other code), and `modPlan` turns it into the decision used by
+  Install, Check status, the launch option and `tools/wlf-auto.mjs` alike: **install** (not modded), **update** (older or
+  different code, or the same code with other settings), **keep** (the game has a newer mod: never replaced by an older program)
+  or **none**. Reading the stamp and the settings takes a few milliseconds; the up-to-date start is as fast as before.
+- **Updating** (`update()` in the patcher): the new archive is built from the verified backup's original `app.asar` (hardlinked,
+  or copied, into the work folder; SHA-256, fuses and integrity checked first), never from the modded one. The game is touched
+  only at the final swap, which restores the originals if it fails, so a failed update leaves either the mod it had or the
+  originals, and the game starts either way. `verify` requires the stamp to be this program's.
+- **The launch option's program copy** gets a `<copy>.version.json` beside it. Install replaces a copy that is older or has no
+  such file (made by 1.0.0) and never a newer one, so installing a new download also updates the launch option.
 
 - **Finding the game**: Windows, Steam's registry entries (HKCU `SteamPath`, HKLM `InstallPath`) and the default Steam folder;
   Linux, `~/.steam/steam`, `~/.local/share/Steam`, Flatpak and Snap Steam. In each, every library in `libraryfolders.vdf`.
@@ -96,11 +111,14 @@ real copies) and `tests/e2e-launch.mjs` (the source-checkout launch wrapper) nee
 The developer command line, from a source checkout:
 
 ```
-node tools/patch.mjs status|backup|apply|revert|verify|repair [--game DIR] [--backup DIR] [--config FILE]
+node tools/patch.mjs status|backup|apply|update|revert|verify|repair [--game DIR] [--backup DIR] [--config FILE]
 ```
 
-It uses `./backup` and `wlf-mod.config.json` in the checkout. `tools/wlf-launch.sh` is the older source-checkout launch wrapper
+`status` names the mod version in the game and how it compares with the checkout's; `update` replaces an installed mod with the
+checkout's, built from the backup. It uses `./backup` and `wlf-mod.config.json` in the checkout. `tools/wlf-launch.sh` is the older source-checkout launch wrapper
 (`/path/to/wlf-mod/tools/wlf-launch.sh %command%`, with `NODE=` in `tools/wlf-launch.local`); the program's launch option replaces it.
+It follows the same rule as the program: it updates an older or different mod to the checkout's, leaves a newer one alone, and if
+an update fails the game starts with the mod it already had (notification "mod not updated").
 
 ## Continuous integration
 
