@@ -193,6 +193,28 @@ export const REPLACEMENTS = [[HOOK_ANCHOR, () => HOOK_CODE], [ADVANCE_ANCHOR, ()
 /** The original functions the replacements keep, each named twice in the patched script (its definition and its call). */
 export const ORIGINALS = ['__wlfModOrigPrepareNextMatchParts', '__wlfModOrigAdvanceCalendarToParts', '__wlfModOrigSettleGuarded', '__wlfModOrigAdoptLiveResult'];
 export const STORE_CODE = 'static{globalThis.__wlfModStore=this}';
+// Match day extras (run up the score, weaken or curse the team he plays). Every match of his is set up by one of two store methods:
+// liveMatchSetup (the watched match, playing without the screen, and resuming a match saved part way: a saved match keeps only its
+// fixture, seed, commands and minute, so a resume builds its setup here again) and runEngine (the instant result, called with a
+// third argument that is true when a manager's club plays). Each wrapper hands the match setup to wlf-mod.js
+// (globalThis.__wlfModMatchExtras), which returns a changed copy for a match of his club and leaves anything the career holds
+// untouched. These two are optional: when either anchor is missing after a game update, both are left out, the rest of the mod
+// installs, and the panel says the extras are not available.
+export const ENGINE_ANCHOR = 'static runEngine(a,t,o){';
+export const ENGINE_CODE = 'static runEngine(a,t,o){if(o)t=this.__wlfModExtras(a,t,"instant");return this.__wlfModOrigRunEngine(a,t,o)}'
+  + 'static __wlfModExtras(f,i,h){try{const x=globalThis.__wlfModMatchExtras;if(typeof x=="function"&&f&&i){const r=x(this,f,i,h);if(r)return r}}'
+  + 'catch(e){try{console.warn("[wlf-mod] match day extras: error "+String(e&&e.stack||e).slice(0,300))}catch{}}return i}'
+  + 'static __wlfModOrigRunEngine(a,t,o){';
+export const SETUP_ANCHOR = 'static liveMatchSetup(){';
+export const SETUP_CODE = 'static liveMatchSetup(...a){const r=this.__wlfModOrigLiveMatchSetup(...a);if(r&&r.input)r.input=this.__wlfModExtras(r.fixture,r.input,"live");return r}'
+  + 'static __wlfModOrigLiveMatchSetup(){';
+export const MATCH_REPLACEMENTS = [[ENGINE_ANCHOR, () => ENGINE_CODE], [SETUP_ANCHOR, () => SETUP_CODE]];
+export const MATCH_ORIGINALS = ['__wlfModOrigRunEngine', '__wlfModOrigLiveMatchSetup'];
+/** Why the match day extras can't go into this main script, or null when both anchors are there exactly once. */
+export function matchExtrasProblem(src) {
+  const bad = MATCH_REPLACEMENTS.map(([a]) => [a, countOf(src, a)]).filter(([, n]) => n !== 1);
+  return bad.length ? `match day extras left out: ${bad.map(([a, n]) => `expected exactly 1 of ${JSON.stringify(a)}, found ${n}`).join('; ')}` : null;
+}
 // Team injury (docs/developers/FINDINGS.md section 11): the game's own list of injuries, its longest injury in days and its
 // translated injury names, as the editor's player.injure action checks them. The action's function is found by its shape, which
 // names the list and the limit it checks; the game's translator by the start of its body. A line placed just before the action's
@@ -293,6 +315,11 @@ export function patchMain(src) {
   if (injury.problem) refuse(`main script: ${injury.problem}`);
   out = out.slice(0, injury.at) + injury.code + out.slice(injury.at);
   if (countOf(out, '__wlfModInjury=') !== 1) refuse('main script: patch did not apply as expected');
+  if (!matchExtrasProblem(src)) {
+    for (const [anchor, code] of MATCH_REPLACEMENTS) out = out.replace(anchor, code);
+    for (const orig of MATCH_ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
+    for (const [, code] of MATCH_REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
+  }
   for (const orig of ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
   for (const [, code] of REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
   if (countOf(out, STORE_CODE) !== 1) refuse('main script: patch did not apply as expected');
@@ -311,15 +338,20 @@ export function patchIndex(html) {
 // Config and panel
 
 /** Settings a settings file may leave out (it was written before they existed), with the value they then take. */
-export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true };
+export const LEVELS = ['off', 'low', 'medium', 'high'];
+export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
+export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
+export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false,
+  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN };
 
 export function loadConfig(file) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { refuse(`config ${file}: ${e.message}`); }
   for (const k of Object.keys(cfg ?? {})) if (k.startsWith('_')) delete cfg[k]; // "_about" and similar keys are notes for people
   // Switches added in 1.1.0: a settings file from before then has no line for them, and they are on.
-  for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = v;
-  const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean' };
+  for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = structuredClone(v);
+  const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean',
+    runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {
@@ -332,6 +364,14 @@ export function loadConfig(file) {
   }
   if (!Number.isSafeInteger(cfg.cachingTarget) || cfg.cachingTarget < 1 || cfg.cachingTarget > 2e9) refuse('config: "cachingTarget" must be a whole number from 1 to 2000000000');
   if (!/^((ctrl|shift|alt)\+)+[a-z0-9]$/i.test(cfg.hotkey)) refuse('config: "hotkey" must look like Ctrl+Shift+M');
+  for (const k of ['runUpTheScore', 'weakenOpponent']) if (!LEVELS.includes(cfg[k])) refuse(`config: "${k}" must be one of ${LEVELS.join(', ')}`);
+  for (const [k, lo, hi] of [['runUpStrength', 1, 20], ['weakenStrength', 0.05, 1]]) {
+    const v = cfg[k];
+    if (!v || Array.isArray(v) || Object.keys(v).sort().join() !== 'high,low,medium'
+      || !['low', 'medium', 'high'].every(l => typeof v[l] === 'number' && Number.isFinite(v[l]) && v[l] >= lo && v[l] <= hi)) {
+      refuse(`config: "${k}" must be {"low": n, "medium": n, "high": n} with each number from ${lo} to ${hi}`);
+    }
+  }
   return cfg;
 }
 
@@ -363,6 +403,7 @@ let builtHere = null;
 export function modBuild() {
   if (builtHere) return builtHere;
   const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
+    ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
     INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG];
   builtHere = { version: modVersion(), code: sha256(JSON.stringify(parts)).slice(0, 16) };
   return builtHere;
@@ -702,6 +743,8 @@ async function applyFromBackup({ game, p, source = p.asar, config, header, exeOr
   if (fs.existsSync(path.join(assets, 'wlf-mod.js'))) refuse('dist/assets/wlf-mod.js already exists in the archive');
   const indexFile = path.join(src, 'dist', 'index.html');
   fs.writeFileSync(mainFile, patchMain(mainSrc));
+  const extras = matchExtrasProblem(mainSrc);
+  log(extras ? `${extras} (everything else installs; the panel says they are not available)` : 'match day extras: hooks added (match setup and instant result)');
   fs.writeFileSync(indexFile, patchIndex(fs.readFileSync(indexFile, 'utf8')));
   fs.writeFileSync(path.join(assets, 'wlf-mod.js'), buildPanel(config));
   log(`patched ${path.relative(src, mainFile)}, dist/index.html; added dist/assets/wlf-mod.js`);

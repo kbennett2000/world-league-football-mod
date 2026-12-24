@@ -308,13 +308,17 @@ async function main() {
   }
   const patchedMain = fs.readFileSync(path.join(chk, 'main.mjs'), 'utf8'), origMain = fs.readFileSync(path.join(chk, 'original-main.mjs'), 'utf8');
   const injuryLine = P.injuryInsert(origMain).code;
+  const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
   let undone = patchedMain.replace(P.STORE_CODE, '').replace(injuryLine, '');
-  for (const [anchor, code] of P.REPLACEMENTS) undone = undone.replace(code(), () => anchor);
-  check(patchedMain.length - origMain.length === P.REPLACEMENTS.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length)
-    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line and the four wrapped functions (prepare, advance, load, after match)');
+  const wrapped = [...P.REPLACEMENTS, ...P.MATCH_REPLACEMENTS];
+  for (const [anchor, code] of wrapped) undone = undone.replace(code(), () => anchor);
+  check(patchedMain.length - origMain.length === wrapped.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length)
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line and the six wrapped functions (prepare, advance, load, after match, match setup, instant result)');
+  check(P.matchExtrasProblem(origMain) === null && patchedMain.includes(P.ENGINE_CODE) && patchedMain.includes(P.SETUP_CODE)
+    && panel.includes('installMatchExtras(globalThis') && P.ENGINE_CODE.includes('__wlfModMatchExtras'),
+  '(2) match day extras: both hooks are in the game (match setup and instant result) and the shipped panel registers __wlfModMatchExtras');
   const idx = asar.extractFile(A.asar, 'dist/index.html').toString('utf8'), idxOrig = asar.extractFile(orig.asar, 'dist/index.html').toString('utf8');
   check(idx.replace(`\n    ${P.PANEL_TAG}`, '') === idxOrig && idx.includes(P.PANEL_TAG), 'index.html differs only by the panel script tag');
-  const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
   check(panel.includes(JSON.stringify(P.loadConfig(path.join(P.PROJECT, 'wlf-mod.config.json')))), 'wlf-mod.js carries the settings from wlf-mod.config.json');
   check(patchedMain.includes(P.HOOK_CODE) && P.HOOK_CODE.includes('__wlfModPreMatch') && panel.includes('installPreMatch(globalThis'), 'the shipped hook calls the pre-match bless and the shipped panel registers it');
   await shippedPreMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);

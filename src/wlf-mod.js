@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4}}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -405,11 +405,99 @@ export function runTeamInjury(store, teamId, injury, days, rules = injuryRules()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
+// Match day extras: run up the score (his team's team spirit raised), weaken the team he plays (its team spirit lowered) and curse
+// the team he plays for that match only (every player of theirs who can appear plays with the curse's stats). The game hands each
+// match setup of a manager's club to __wlfModMatchExtras (the patched liveMatchSetup and runEngine); a changed COPY is returned and
+// played. Nothing the career holds is changed: the setup's player entries are new objects, and every changed one is replaced, never
+// edited. A saved match keeps no setup, so a resumed match is set up (and changed) again the same way.
+
+export const LEVELS = ['off', 'low', 'medium', 'high'];
+export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
+export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
+
+const strengthOf = (table, fallback, level) => {
+  const v = table?.[level];
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback[level];
+};
+
+/** A copy of one player's match entry with the curse's stats (rating, weak foot, form, every ability and component at the minimum). */
+export function cursedEntry(p, config = BUILT_IN_CONFIG) {
+  const out = { ...p, rating: LIMITS.rating[0], weakFoot: LIMITS.weakFoot[0], form: LIMITS.form[0] };
+  const k = p?.abilityProfile;
+  if (k && typeof k === 'object' && k.values && typeof k.values === 'object') {
+    const values = { ...k.values };
+    for (const key of ABILITIES) if (key in values) values[key] = LIMITS.ability[0];
+    if ('aggression' in values) values.aggression = aggressionFor(config, false);
+    const profile = { ...k, values };
+    if (k.components && typeof k.components === 'object') {
+      profile.components = { ...k.components };
+      for (const key of COMPONENTS) if (key in profile.components) profile.components[key] = LIMITS.ability[0];
+    }
+    out.abilityProfile = profile;
+  }
+  return out;
+}
+
+/**
+ * The match setup to play for this fixture: a changed copy when the fixture is his club's and an extra is on, else null (play the
+ * game's own). `settings` are the panel's (loadSettings). Returns { input, line } or null.
+ */
+export function matchExtras(store, fixture, input, settings, config = BUILT_IN_CONFIG) {
+  const s = store?.state, me = s?.userTeamId;
+  if (!me || !fixture || !input?.home || !input?.away) return null;
+  const mine = fixture.homeTeamId === me ? 'home' : fixture.awayTeamId === me ? 'away' : null;
+  if (!mine) return null;
+  const runUp = LEVELS.includes(settings?.runUpTheScore) ? settings.runUpTheScore : 'off';
+  const weaken = LEVELS.includes(settings?.weakenOpponent) ? settings.weakenOpponent : 'off';
+  const curse = settings?.curseOpponent === true;
+  if (runUp === 'off' && weaken === 'off' && !curse) return null;
+  if (store.sharedClock) return { input: null, line: `${fixture.id}: skipped, shared career` };
+  const theirs = mine === 'home' ? 'away' : 'home';
+  const out = { ...input, home: { ...input.home }, away: { ...input.away } };
+  const parts = [];
+  const spirit = side => (typeof side.spirit === 'number' && Number.isFinite(side.spirit) && side.spirit > 0 ? side.spirit : 1);
+  if (runUp !== 'off') {
+    const k = strengthOf(config.runUpStrength, DEFAULT_RUN_UP, runUp);
+    out[mine].spirit = spirit(input[mine]) * k;
+    parts.push(`run up the score ${runUp} (team spirit x${k})`);
+  }
+  if (weaken !== 'off') {
+    const k = strengthOf(config.weakenStrength, DEFAULT_WEAKEN, weaken);
+    out[theirs].spirit = spirit(input[theirs]) * k;
+    parts.push(`weaken the team I'm playing ${weaken} (their team spirit x${k})`);
+  }
+  if (curse) {
+    const side = out[theirs];
+    side.starters = (input[theirs].starters ?? []).map(p => cursedEntry(p, config));
+    side.bench = (input[theirs].bench ?? []).map(p => cursedEntry(p, config));
+    parts.push(`curse the team I'm playing (${side.starters.length + side.bench.length} players, this match only)`);
+  }
+  return { input: out, line: `${fixture.id} (${mine === 'home' ? 'home' : 'away'}): ${parts.join(', ')}` };
+}
+
+/** Registers __wlfModMatchExtras for the patched game. One log line per match (per fixture and way it is played). */
+export function installMatchExtras(target, config = BUILT_IN_CONFIG, storage = null) {
+  const logged = new Set();
+  target.__wlfModMatchExtras = (store, fixture, input, how) => {
+    const r = matchExtras(store, fixture, input, loadSettings(storage, config), config);
+    if (!r) return undefined;
+    const key = `${fixture?.id}:${how}`;
+    if (!logged.has(key)) { logged.add(key); try { console.info(`[wlf-mod] match day extras [${how}] ${r.line}`); } catch { /* no console */ } }
+    return r.input ?? undefined;
+  };
+}
+
+/** Whether the game has the match day extras hooks (they are left out when the game's match setup has changed). */
+export const matchExtrasAvailable = store => !!store && typeof store.__wlfModOrigRunEngine === 'function' && typeof store.__wlfModOrigLiveMatchSetup === 'function';
+
+// ---------------------------------------------------------------------------------------------------------------------------
 // Settings (the two default last names, bless and curse aggression, and the on/off switches), kept under one key in the game's
 // localStorage
 
 /** The on/off settings. Each is on unless the config or the panel turns it off (a config from before a switch existed has none). */
 export const SWITCHES = ['preMatchBless', 'logoPreview', 'inboxAfterMatch'];
+/** The match day extras with four strengths (off, low, medium, high). */
+export const LEVEL_SETTINGS = ['runUpTheScore', 'weakenOpponent'];
 
 /** The defaults in effect: saved panel settings over the built-in config. Invalid saved values are ignored. */
 export function loadSettings(storage, config = BUILT_IN_CONFIG) {
@@ -418,6 +506,9 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
     blessAggression: aggressionFor(config, true), curseAggression: aggressionFor(config, false),
   };
   for (const key of SWITCHES) settings[key] = config[key] !== false;
+  // The match day extras are off unless the config or the panel turns them on.
+  for (const key of LEVEL_SETTINGS) settings[key] = LEVELS.includes(config[key]) ? config[key] : 'off';
+  settings.curseOpponent = config.curseOpponent === true;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -427,6 +518,8 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
       }
       for (const key of ['blessAggression', 'curseAggression']) if (validAggression(saved?.[key])) settings[key] = saved[key];
       for (const key of SWITCHES) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
+      for (const key of LEVEL_SETTINGS) if (LEVELS.includes(saved?.[key])) settings[key] = saved[key];
+      if (typeof saved?.curseOpponent === 'boolean') settings.curseOpponent = saved.curseOpponent;
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -443,8 +536,11 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validAggression(n)) return { ok: false, error: `Aggression must be a whole number from ${LIMITS.ability[0]} to ${LIMITS.ability[1]}.` };
     clean = n;
-  } else if (SWITCHES.includes(key)) {
+  } else if (SWITCHES.includes(key) || key === 'curseOpponent') {
     if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
+    clean = value;
+  } else if (LEVEL_SETTINGS.includes(key)) {
+    if (!LEVELS.includes(value)) return { ok: false, error: `${key} must be one of ${LEVELS.join(', ')}` };
     clean = value;
   } else return { ok: false, error: 'Unknown setting' };
   const next = { ...loadSettings(storage, config), [key]: clean };
@@ -851,6 +947,7 @@ function mountPanel(config) {
 #wlfm button:hover{background:#2a3646}
 #wlfm button.bless{border-color:#2f7a4f;background:#173524}#wlfm button.curse{border-color:#8a3a3a;background:#3a1818}
 #wlfm button.cash{border-color:#9a7b2a;background:#3a2f12}#wlfm button.injure{border-color:#8a5a2a;background:#33220f}
+#wlfm button.lvl{padding:3px 9px}#wlfm button.lvl.sel{border-color:#6a8bb5;background:#2c4a6e}
 #wlfm button.pick{flex:1;text-align:left;background:#0b0e12;border-color:#39424f;display:flex;justify-content:space-between;gap:6px}
 #wlfm ul.picklist{margin-top:0}#wlfm ul.picklist li:focus{outline:1px solid #6a8bb5;outline-offset:-1px;background:#223042}
 #wlfm input.days{flex:none;width:64px}
@@ -1044,6 +1141,23 @@ function mountPanel(config) {
 
     if (ui.lines.length) root.append(h('h3', {}, 'Result'), h('div', { class: 'box log' }, ui.lines.join('\n')));
 
+    // Match day extras: buttons only (no native select), saved like the switches below.
+    root.append(h('h3', {}, 'Match day extras'));
+    if (s && !matchExtrasAvailable(s)) root.append(h('div', { class: 'muted' }, "Match day extras aren't available: the game's match setup has changed after an update. Everything else works."));
+    const choice = (key, label, note, values, show) => h('div', {},
+      h('div', { class: 'row' }, h('span', { style: 'flex:1' }, label),
+        values.map(v => h('button', { id: `wlfm-x-${key}-${v}`, type: 'button', class: `lvl${names[key] === v ? ' sel' : ''}`, 'aria-pressed': String(names[key] === v), onclick: () => {
+          const r = saveSetting(storage, key, v, config);
+          if (r.ok) { names = r.settings; ui.settingsMsg = `${label}: ${show(v)}.`; } else ui.settingsMsg = r.error;
+          render();
+        } }, show(v)))),
+      h('div', { class: 'muted' }, note));
+    const cap = v => v[0].toUpperCase() + v.slice(1);
+    root.append(
+      choice('runUpTheScore', 'Run up the score', 'Your team plays your matches with extra team spirit, so it scores more goals.', LEVELS, cap),
+      choice('weakenOpponent', "Weaken the team I'm playing", 'The club you play has lower team spirit, in that match only.', LEVELS, cap),
+      choice('curseOpponent', "Curse the team I'm playing, for that match only", "Every player of the club you play plays that match with the curse's lowest stats; the real players are not changed or renamed.", [false, true], v => (v ? 'On' : 'Off')));
+
     // Settings
     root.append(h('h3', {}, 'Settings'));
     const saveRow = (label, key) => h('div', { class: 'row' }, h('span', { class: 'muted', style: 'width:110px' }, label),
@@ -1092,8 +1206,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
   // The pre-match bless and the after-match inbox step are registered at once (not when the panel opens): the game calls them.
   installPreMatch(globalThis, BUILT_IN_CONFIG, storage);
   installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
+  installMatchExtras(globalThis, BUILT_IN_CONFIG, storage);
   const start = () => {
     mountPanel(BUILT_IN_CONFIG);
+    // Say once in the game's log when the match day extras could not be put into this game version.
+    const note = () => { const st = globalThis.__wlfModStore; if (st && !matchExtrasAvailable(st)) console.warn("[wlf-mod] match day extras: not available (the game's match setup has changed after an update); everything else works"); };
+    if (globalThis.__wlfModStore) note(); else setTimeout(note, 5000);
     try {
       installLogoPreview({ doc: document, win: window, enabled: () => loadSettings(storage, BUILT_IN_CONFIG).logoPreview,
         knownLogo: careerLogos(() => globalThis.__wlfModStore) });

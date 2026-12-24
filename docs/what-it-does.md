@@ -66,6 +66,21 @@ disappears.
 
 You can turn it off in the panel or in the settings file (see [Settings](settings.md)).
 
+## Match day extras (off unless you turn them on)
+
+Three extras for your own matches, switched on in the panel under **Match day extras**. They change only the match being played,
+watched or instant, home or away, league or cup. Nothing is written into your career apart from the result, and other clubs'
+matches are not touched.
+
+- **Run up the score** (off, low, medium, high): your team plays with extra team spirit, so it scores more goals.
+- **Weaken the team I'm playing** (off, low, medium, high): the club you play has lower team spirit in that match.
+- **Curse the team I'm playing, for that match only** (on or off): every player of the club you play plays that match with the
+  curse's lowest stats. The real players are not changed or renamed; after the match they are exactly as before, apart from what
+  any match changes (tiredness, form, cards, injuries).
+
+With all three on, expect scores like 30-0. The game's log gets one `[wlf-mod] match day extras` line per match saying what was
+used. If a game update moves the code these need, they switch off on their own and the rest of the mod keeps working.
+
 ## The mod panel (you choose)
 
 Open it in the game with **Ctrl+Shift+M**, or click the small **WLF mod** button in the bottom-left corner of the screen. From

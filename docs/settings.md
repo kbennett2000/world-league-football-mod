@@ -16,6 +16,10 @@ the **panel in the game**, and the **settings file**.
 | Bless my squad before each match | on | The pre-match bless: your first team is blessed before each of your matches (no renaming). | Panel or file |
 | Show club logos full size on mouse over | on | Point at a club's logo and it is shown full size beside the mouse. | Panel or file |
 | Mark my inbox read after each match | on | After each of your matches, your messages are marked read so **Continue** works straight away. Messages that need your decision stay unread. | Panel or file |
+| Run up the score | off | Off, low, medium or high: extra team spirit for your team in your matches, so it scores more goals. | Panel or file |
+| Weaken the team I'm playing | off | Off, low, medium or high: lower team spirit for the club you play, in that match only. | Panel or file |
+| Curse the team I'm playing, for that match only | off | The club you play plays that match with the curse's lowest stats. Its real players are not changed. | Panel or file |
+| How strong each step is | low 1.5, medium 2.5, high 4 (run up); low 0.8, medium 0.6, high 0.4 (weaken) | What each step multiplies team spirit by: `"runUpStrength"` (1 to 20) and `"weakenStrength"` (0.05 to 1). | File only |
 | Include reputation | on | On: bless sets reputation to 100 and curse sets it to 0. Off: reputation is left as it is. | File only |
 | Ca-ching amount | €2,000,000,000 | What Ca-ching sets your club's money to. 2,000,000,000 is the most the game allows. | File only |
 | Panel hotkey | `Ctrl+Shift+M` | The keys that open and close the panel. | File only |

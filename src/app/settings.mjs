@@ -17,6 +17,11 @@ const NOTES = {
   _preMatchBless: 'true: before each of your matches, bless every player in your first-team squad (no renaming). false: off.',
   _logoPreview: 'true: when you point at a club\'s logo in the game, it is shown full size beside the mouse. false: off.',
   _inboxAfterMatch: 'true: after each of your matches, your inbox is marked read so Continue works straight away (letters that need your decision stay unread). false: off.',
+  _runUpTheScore: 'Run up the score: "off", "low", "medium" or "high". In your matches your team plays with extra team spirit (see runUpStrength), so it scores more goals. Only that match; nothing is saved.',
+  _weakenOpponent: 'Weaken the team I\'m playing: "off", "low", "medium" or "high". The club you play has lower team spirit in that match (see weakenStrength).',
+  _curseOpponent: 'true: every player of the club you play plays that match with the curse\'s lowest stats (copies for the match; the real players are not changed or renamed). false: off.',
+  _runUpStrength: 'How much Run up the score multiplies your team spirit at each strength (each from 1 to 20).',
+  _weakenStrength: 'How much Weaken the team I\'m playing multiplies their team spirit at each strength (each from 0.05 to 1).',
 };
 
 /** The defaults: the settings built into the panel's source. */

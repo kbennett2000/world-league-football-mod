@@ -1,0 +1,104 @@
+// Match day extras, the panel's side: which matches get them, what changes in the setup copy, and that nothing the game holds is
+// touched (the career check through the real game code is in docs/developers/TESTING.md).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.__WLF_MOD_TEST__ = true;
+const mod = await import('../src/wlf-mod.js');
+const CONFIG = mod.BUILT_IN_CONFIG;
+
+const player = (id, r = 80) => ({ id, rating: r, weakFoot: 4, form: 7, energy: 100, abilityProfile: { version: 2, source: 'wlf', rating: r,
+  values: Object.fromEntries(mod.ABILITIES.map(k => [k, r])), components: Object.fromEntries(mod.COMPONENTS.map(k => [k, r])) } });
+const side = (club, spirit = 1.02) => ({ id: club, spirit, starters: Array.from({ length: 11 }, (_, i) => player(`${club}${i}`)), bench: Array.from({ length: 7 }, (_, i) => player(`${club}b${i}`)) });
+const store = (extra = {}) => ({ state: { userTeamId: 'me' }, sharedClock: false, ...extra });
+const ALL = { runUpTheScore: 'high', weakenOpponent: 'high', curseOpponent: true };
+
+test('nothing on, or not his match: the game\'s own setup', () => {
+  const input = { home: side('me'), away: side('ai') };
+  assert.equal(mod.matchExtras(store(), { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' }, input, mod.loadSettings(null, CONFIG), CONFIG), null, 'all off by default');
+  assert.equal(mod.matchExtras(store(), { id: 'f', homeTeamId: 'x', awayTeamId: 'ai' }, input, ALL, CONFIG), null, 'other clubs\' matches');
+  assert.equal(mod.matchExtras({ state: {} }, { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' }, input, ALL, CONFIG), null, 'no club');
+});
+
+for (const mine of ['home', 'away']) {
+  test(`his club ${mine}: run up raises his spirit, weaken lowers theirs, curse gives every player of theirs the curse's stats; the setup handed in is untouched`, () => {
+    const theirs = mine === 'home' ? 'away' : 'home';
+    const input = { seed: 9, [mine]: side('me', 1.02), [theirs]: side('ai', 1.0) };
+    const fx = { id: 'f', homeTeamId: mine === 'home' ? 'me' : 'ai', awayTeamId: mine === 'home' ? 'ai' : 'me' };
+    const before = JSON.stringify(input);
+    const r = mod.matchExtras(store(), fx, input, ALL, CONFIG);
+    assert.equal(JSON.stringify(input), before, 'nothing in the given setup (or the career objects it points at) changed');
+    assert.equal(r.input[mine].spirit, 1.02 * 4); assert.equal(r.input[theirs].spirit, 1.0 * 0.4);
+    assert.equal(r.input.seed, 9);
+    const cursed = [...r.input[theirs].starters, ...r.input[theirs].bench];
+    assert.equal(cursed.length, 18);
+    for (const p of cursed) {
+      assert.equal(p.rating, 1); assert.equal(p.weakFoot, 1); assert.equal(p.form, 1);
+      for (const k of mod.ABILITIES) assert.equal(p.abilityProfile.values[k], k === 'aggression' ? CONFIG.curseAggression : 1, k);
+      for (const k of mod.COMPONENTS) assert.equal(p.abilityProfile.components[k], 1, k);
+      assert.ok(!input[theirs].starters.includes(p) && !input[theirs].bench.includes(p), 'a new object, never the career\'s');
+    }
+    assert.equal(r.input[theirs].starters[3].id, 'ai3', 'same players, same names');
+    assert.equal(r.input[mine].starters[0], input[mine].starters[0], 'his own players are not copied or changed');
+    assert.match(r.line, new RegExp(`^f \\(${mine}\\): run up the score high \\(team spirit x4\\), weaken the team I'm playing high \\(their team spirit x0.4\\), curse the team I'm playing \\(18 players, this match only\\)$`));
+  });
+}
+
+test('each strength takes its number from the settings file; a missing spirit counts as 1; shared careers are skipped', () => {
+  const cfg = { ...CONFIG, runUpStrength: { low: 1.2, medium: 2, high: 7 }, weakenStrength: { low: 0.9, medium: 0.5, high: 0.1 } };
+  const fx = { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' };
+  for (const [level, up, down] of [['low', 1.2, 0.9], ['medium', 2, 0.5], ['high', 7, 0.1]]) {
+    const r = mod.matchExtras(store(), fx, { home: { ...side('me'), spirit: undefined }, away: side('ai', 1) }, { runUpTheScore: level, weakenOpponent: level, curseOpponent: false }, cfg);
+    assert.equal(r.input.home.spirit, up); assert.equal(r.input.away.spirit, down);
+    assert.equal(r.input.away.starters[0].rating, 80, 'curse off: their players unchanged');
+  }
+  const only = mod.matchExtras(store(), fx, { home: side('me', 1), away: side('ai', 1) }, { runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: true }, CONFIG);
+  assert.equal(only.input.home.spirit, 1); assert.equal(only.input.away.spirit, 1); assert.equal(only.input.away.bench[0].rating, 1);
+  const shared = mod.matchExtras(store({ sharedClock: true }), fx, { home: side('me'), away: side('ai') }, ALL, CONFIG);
+  assert.equal(shared.input, null); assert.match(shared.line, /skipped, shared career/);
+});
+
+test('a player whose abilities can\'t be read still gets the curse\'s rating, weak foot and form', () => {
+  const p = { id: 'x', rating: 70, weakFoot: 3, form: 6 };
+  assert.deepEqual(mod.cursedEntry(p, CONFIG), { id: 'x', rating: 1, weakFoot: 1, form: 1 });
+  assert.deepEqual(p, { id: 'x', rating: 70, weakFoot: 3, form: 6 });
+});
+
+test('installed for the game: settings read at each match, one log line per match and way it is played', () => {
+  const mem = new Map(), storage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+  const target = {};
+  mod.installMatchExtras(target, CONFIG, storage);
+  const fx = { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' }, input = { home: side('me', 1), away: side('ai', 1) };
+  const info = console.info, lines = [];
+  console.info = m => lines.push(m);
+  try {
+    assert.equal(target.__wlfModMatchExtras(store(), fx, input, 'live'), undefined, 'off: the game\'s own setup');
+    assert.equal(mod.saveSetting(storage, 'runUpTheScore', 'medium', CONFIG).ok, true);
+    const a = target.__wlfModMatchExtras(store(), fx, input, 'live'), b = target.__wlfModMatchExtras(store(), fx, input, 'live');
+    assert.equal(a.home.spirit, 2.5); assert.equal(b.home.spirit, 2.5);
+    target.__wlfModMatchExtras(store(), fx, input, 'instant');
+  } finally { console.info = info; }
+  assert.deepEqual(lines, ['[wlf-mod] match day extras [live] f (home): run up the score medium (team spirit x2.5)',
+    '[wlf-mod] match day extras [instant] f (home): run up the score medium (team spirit x2.5)']);
+});
+
+test('settings: off by default, saved like the switches, bad values refused', () => {
+  const mem = new Map(), storage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+  const s = mod.loadSettings(storage, CONFIG);
+  assert.deepEqual([s.runUpTheScore, s.weakenOpponent, s.curseOpponent], ['off', 'off', false]);
+  assert.equal(mod.saveSetting(storage, 'weakenOpponent', 'low', CONFIG).settings.weakenOpponent, 'low');
+  assert.equal(mod.saveSetting(storage, 'curseOpponent', true, CONFIG).settings.curseOpponent, true);
+  assert.equal(mod.saveSetting(storage, 'runUpTheScore', 'max', CONFIG).ok, false);
+  assert.equal(mod.saveSetting(storage, 'curseOpponent', 'on', CONFIG).ok, false);
+  const again = mod.loadSettings(storage, CONFIG);
+  assert.deepEqual([again.runUpTheScore, again.weakenOpponent, again.curseOpponent], ['off', 'low', true]);
+  assert.deepEqual([mod.resetSettings(storage, CONFIG).weakenOpponent], ['off']);
+  mem.set(mod.SETTINGS_KEY, JSON.stringify({ runUpTheScore: 'ultra', curseOpponent: 1 }));
+  assert.deepEqual([mod.loadSettings(storage, CONFIG).runUpTheScore, mod.loadSettings(storage, CONFIG).curseOpponent], ['off', false], 'invalid saved values ignored');
+});
+
+test('the game check: the extras are available only when both hooks are in the game', () => {
+  assert.equal(mod.matchExtrasAvailable({ __wlfModOrigRunEngine() {}, __wlfModOrigLiveMatchSetup() {} }), true);
+  assert.equal(mod.matchExtrasAvailable({ __wlfModOrigRunEngine() {} }), false);
+  assert.equal(mod.matchExtrasAvailable(null), false);
+});
