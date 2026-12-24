@@ -62,8 +62,10 @@ You can also click any player in the club's list to bless or curse just that pla
 
 In the same club box, under **Team bless**, there's a row for injuring the whole team:
 
-1. Choose the **injury** in the list. It's the same list the game's editor offers (hamstring, groin, quadriceps, calf, ankle,
-   knee, foot, back, shoulder, concussion).
+1. Click the **injury** button (it starts at "Hamstring injury"). The list of injuries opens right under it, inside the panel:
+   the same list the game's editor offers (hamstring, groin, quadriceps, calf, ankle, knee, foot, back, shoulder, concussion).
+   Click the one you want; the list closes and the button shows your choice. With the keyboard: the arrow keys open the list and
+   move through it, Enter picks, Escape closes it.
 2. Type the **time out** in days in the small box next to it: a whole number from 1 to 210, as in the game's editor. It starts at
    14 days.
 3. Click **Team injure**. The question names the club, how many players, the injury and the time out, and how many are already
