@@ -107,6 +107,13 @@ change. It only reads the career, so the career is never marked as edited, and t
 your save. One season of a full world is about 1.3 MB. If you load an earlier save, the book follows that save and drops matches
 that hadn't happened in it. It only goes back as far as what the career still held on the day you first used it.
 
+## Bulk edit teams (coming in the next version; only when you use it)
+
+Not in the 1.1.0 download yet. Save a spreadsheet of the clubs in a league, a country or the whole world, change their names,
+badge letters, colours, stadiums, money, facilities, rivals and logos in LibreOffice or Excel, and load it back. You see a summary
+first, confirm once, and the changes go through the game's own editor (so the career is marked as edited). **Undo last bulk
+edit** puts them back. See [Bulk edit teams](bulk-edit.md).
+
 ## The mod panel (you choose)
 
 Open it in the game with **Ctrl+Shift+M**, or click the small **WLF mod** button in the bottom-left corner of the screen. From

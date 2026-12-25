@@ -953,6 +953,382 @@ export function installScorebook(target, config = BUILT_IN_CONFIG, storage = nul
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
+// Bulk edit teams (docs/developers/FINDINGS.md section 14): a spreadsheet of clubs out, the edited sheet (and logo pictures) back
+// in, every change through the game's own club editor actions, and an undo of the last bulk edit.
+//
+// Files go through the game's own way of opening and saving files: the game's file bridge (window.wlfFiles: the system's save and
+// open dialogs, the same the game uses for its career backup). The bridge opens one file, so the sheet and its pictures come in one
+// ZIP (or the sheet alone, without logos).
+
+/** The club editor's limits (the game's club limits object and actions; checked by the patcher's anchors). */
+export const CLUB_LIMITS = { name: [2, 50], shortName: [2, 4], city: [0, 60], stadiumName: [2, 60], stadiumCapacity: [1000, 105000],
+  reputation: [1, 100], passion: [15, 99], ultras: [0, 5], money: [0, 2e9], ownerYearly: [0, 2e9], facility: [1, 5], rivals: 6 };
+export const FACILITIES = ['TRAINING', 'COACHING', 'MEDICAL', 'SCOUTING', 'ACADEMY'];
+export const LOGO_LIMIT = { bytes: 200 * 1024, side: 512, chars: 32 + Math.ceil((200 * 1024) / 3) * 4 };
+const LOGO_RE = /^data:image\/(png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const cap = w => w.charAt(0) + w.slice(1).toLowerCase();
+/** The sheet's columns: [key, heading, kind]. The first two are for finding the club; every other one can be changed. */
+export const BULK_COLUMNS = [
+  ['id', 'Club id', 'id'], ['current', 'Current name', 'info'],
+  ['name', 'Name', 'text'], ['shortName', 'Short name (badge letters)', 'short'], ['primaryColor', 'Primary colour', 'colour'],
+  ['secondaryColor', 'Secondary colour', 'colour'], ['city', 'City', 'city'], ['stadiumName', 'Stadium', 'text'],
+  ['stadiumCapacity', 'Stadium capacity', 'int'], ['reputation', 'Reputation', 'int'], ['passion', 'Fan passion', 'int'],
+  ['ultras', 'Ultras', 'int'], ['money', 'Money', 'int'], ['ownerYearly', 'Owner money a year', 'int'],
+  ...FACILITIES.map(f => [`facility${cap(f)}`, cap(f), 'facility']), ['rivals', 'Rivals (club ids)', 'rivals'], ['logo', 'Logo file', 'logo'],
+];
+const ACTION_OF = { name: 'identity', shortName: 'identity', primaryColor: 'identity', secondaryColor: 'identity', city: 'identity', stadiumName: 'identity',
+  stadiumCapacity: 'identity', reputation: 'standing', passion: 'standing', ultras: 'standing', money: 'cash', ownerYearly: 'owner', rivals: 'rivals', logo: 'logo' };
+for (const f of FACILITIES) ACTION_OF[`facility${cap(f)}`] = 'facilities';
+const LABEL = Object.fromEntries(BULK_COLUMNS.map(([k, h]) => [k, h.replace(/ \(.*\)$/, '').toLowerCase()]));
+
+/** A club's values as the sheet shows them (the stadium is the name the editor changes, also during a naming deal). */
+export function clubValues(team) {
+  const v = {
+    id: team.id, current: team.name ?? '', name: team.name ?? '', shortName: team.shortName ?? '', primaryColor: team.primaryColor ?? '',
+    secondaryColor: team.secondaryColor ?? '', city: team.city ?? '', stadiumName: team.stadiumNameDeal?.before ?? team.stadiumName ?? '',
+    stadiumCapacity: team.stadiumCapacity ?? '', reputation: team.reputation ?? '', passion: team.passion ?? team.fanPassion ?? '',
+    ultras: team.ultras ?? 0, money: Math.round(team.budget ?? 0), ownerYearly: Math.round(team.owner?.yearly ?? 0),
+    rivals: (team.rivals ?? []).join(' '), logo: '',
+  };
+  for (const f of FACILITIES) v[`facility${cap(f)}`] = team.facilities?.levels?.[f] ?? '';
+  return v;
+}
+
+/** The clubs a sheet is for: every club, a league's (by id) or a country's (by code). */
+export function bulkClubs(state, scope = null) {
+  const teams = (state?.teams ?? []).filter(t => t && typeof t.id === 'string');
+  if (!scope) return teams;
+  if (scope.kind === 'league') return teams.filter(t => t.leagueId === scope.id);
+  if (scope.kind === 'country') return teams.filter(t => t.country === scope.id);
+  return [];
+}
+/** Leagues and countries to pick from, matching a search (league names through the game when it can say them). */
+export function bulkScopes(state, query = '', nameOf = id => id) {
+  const q = normalize(query);
+  const leagues = (state?.leagues ?? []).map(l => ({ kind: 'league', id: l.id, label: (() => { try { return String(nameOf(l.id) || l.name || l.id); } catch { return l.name || l.id; } })(),
+    count: (state.teams ?? []).filter(t => t.leagueId === l.id).length }));
+  const countries = [...new Set((state?.teams ?? []).map(t => t.country).filter(c => typeof c === 'string' && c))].sort()
+    .map(c => ({ kind: 'country', id: c, label: `All clubs from ${c}`, count: (state.teams ?? []).filter(t => t.country === c).length }));
+  const all = [...countries, ...leagues].filter(s => s.count > 0);
+  return q ? all.filter(s => normalize(s.label).includes(q) || normalize(s.id).includes(q)) : all;
+}
+
+// CSV: comma separated, UTF-8 with a byte order mark (so Excel reads the letters right), CRLF line ends, quotes where needed.
+const cell = v => { const s = String(v ?? ''); return /[",;\r\n\t]|^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+export function sheetText(state, scope = null) {
+  const lines = [BULK_COLUMNS.map(([, h]) => cell(h)).join(',')];
+  for (const t of bulkClubs(state, scope)) { const v = clubValues(t); lines.push(BULK_COLUMNS.map(([k]) => cell(v[k])).join(',')); }
+  return `\ufeff${lines.join('\r\n')}\r\n`;
+}
+/** Reads a CSV as LibreOffice or Excel writes it (comma, semicolon or tab; quotes; any line ends; with or without a byte order mark). */
+export function parseCsv(text) {
+  const src = String(text ?? '').replace(/^\ufeff/, '');
+  const firstLine = src.split(/\r?\n/, 1)[0] ?? '';
+  const outside = firstLine.replace(/"[^"]*"/g, '');
+  const sep = [',', ';', '\t'].map(c => [c, outside.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], field = '', quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"') { if (src[i + 1] === '"') { field += '"'; i++; } else quoted = false; } else field += c;
+    } else if (c === '"' && field === '') quoted = true;
+    else if (c === sep) { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && src[i + 1] === '\n') i++; row.push(field); rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(f => f.trim() !== ''));
+}
+
+const tidy = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+/** A whole number as a spreadsheet may write it ("1000", "1,000", "1 000", "2E+09"), or null. */
+export function sheetNumber(text) {
+  const s = String(text ?? '').trim().replace(/\u00a0/g, ' ');
+  if (/^\d+$/.test(s)) return Number(s);
+  if (/^\d{1,3}([,. ']\d{3})+$/.test(s)) return Number(s.replace(/[,. ']/g, ''));
+  if (/^\d+(\.\d+)?e\+?\d+$/i.test(s)) { const n = Number(s); return Number.isSafeInteger(n) ? n : null; }
+  return null;
+}
+const fits = (n, [lo, hi]) => Number.isInteger(n) && n >= lo && n <= hi;
+const hasLetter = s => /\p{L}/u.test(s);
+
+/**
+ * What the edited sheet changes. rows: the parsed CSV (first row: headings). pictures: Map(lower-case file name → prepared logo:
+ * {logo} a data URL the game accepts, or {error}). Returns {changes:[{id, name, edits, what}], problems:[text], unchanged, total}.
+ * A row with anything it can't use is skipped whole (and said why); a club appears once.
+ */
+export function bulkPlan(state, rows, pictures = new Map()) {
+  const problems = [], changes = [];
+  if (!rows.length) return { changes, problems: ['The sheet is empty.'], unchanged: 0, total: 0 };
+  const heads = rows[0].map(h => normalize(h).replace(/\s*\(.*\)$/, ''));
+  const col = {};
+  for (const [k, h] of BULK_COLUMNS) { const i = heads.findIndex(x => x === normalize(h).replace(/\s*\(.*\)$/, '') || x === normalize(k)); if (i >= 0) col[k] = i; }
+  if (col.id === undefined) return { changes, problems: ['The sheet has no "Club id" column (save a new sheet from the panel and edit that one).'], unchanged: 0, total: rows.length - 1 };
+  const teams = new Map((state?.teams ?? []).map(t => [t.id, t]));
+  const seen = new Map();
+  let unchanged = 0;
+  rows.slice(1).forEach((r, i) => {
+    const rowNo = i + 2; // as the spreadsheet numbers it (the headings are row 1)
+    const get = k => (col[k] === undefined ? undefined : r[col[k]] ?? '');
+    const id = tidy(get('id'));
+    const who = `Row ${rowNo}${id ? ` (${id})` : ''}`;
+    if (!id) { problems.push(`${who}: no club id.`); return; }
+    const team = teams.get(id);
+    if (!team) { problems.push(`${who}: unknown club.`); return; }
+    if (seen.has(id)) { problems.push(`${who}: ${team.name} is already in row ${seen.get(id)}; this row is skipped.`); return; }
+    seen.set(id, rowNo);
+    const now = clubValues(team), edits = {}, what = [], bad = [];
+    const set = (action, key, value) => { (edits[action] ??= {})[key] = value; };
+    for (const [k, , kind] of BULK_COLUMNS) {
+      if (kind === 'id' || kind === 'info') continue;
+      const raw = get(k);
+      if (raw === undefined) continue;
+      const text = tidy(raw);
+      if (kind === 'logo') {
+        if (!text) continue;
+        const pic = pictures.get(text.toLowerCase());
+        if (!pic) { bad.push(`picture missing (${text})`); continue; }
+        if (pic.error) { bad.push(`picture ${text}: ${pic.error}`); continue; }
+        if (pic.logo === team.logo) continue;
+        edits.logo = pic.logo; what.push('logo'); continue;
+      }
+      if (text === '' && kind !== 'city') continue; // left empty: no change
+      if (kind === 'text' || kind === 'short' || kind === 'city') {
+        if (text === tidy(now[k])) continue;
+        const lim = CLUB_LIMITS[k];
+        if (kind === 'city' && text === '' ) { if (now.city) { set('identity', 'city', ''); what.push('city'); } continue; }
+        if (text.length < lim[0] || text.length > lim[1]) { bad.push(`${LABEL[k]} ${text.length > lim[1] ? 'too long' : 'too short'} (${text.length} letters; ${lim[0]}-${lim[1]})`); continue; }
+        if (!hasLetter(text)) { bad.push(`${LABEL[k]} needs at least one letter`); continue; }
+        if (kind === 'short' && /\s/.test(text)) { bad.push('short name can\'t have spaces'); continue; }
+        set('identity', k, text); what.push(LABEL[k]); continue;
+      }
+      if (kind === 'colour') {
+        const c = text.startsWith('#') ? text : `#${text}`;
+        if (!/^#[0-9a-fA-F]{6}$/.test(c)) { bad.push(`${LABEL[k]} "${text}" is not a colour like #1A2B3C`); continue; }
+        if (c.toUpperCase() === String(now[k]).toUpperCase()) continue;
+        set('identity', k, c.toUpperCase()); what.push(LABEL[k]); continue;
+      }
+      if (kind === 'int' || kind === 'facility') {
+        const n = sheetNumber(text), lim = kind === 'facility' ? CLUB_LIMITS.facility : CLUB_LIMITS[k];
+        if (n === null || !fits(n, lim)) { bad.push(`${LABEL[k]} "${text}" must be a whole number from ${lim[0]} to ${lim[1]}`); continue; }
+        if (n === Number(now[k])) continue;
+        if (kind === 'facility') { ((edits.facilities ??= {}).levels ??= {})[FACILITIES.find(f => `facility${cap(f)}` === k)] = n; what.push(LABEL[k]); continue; }
+        if (k === 'money') edits.cash = n; else if (k === 'ownerYearly') edits.owner = n; else set(ACTION_OF[k], k, n);
+        what.push(LABEL[k]); continue;
+      }
+      if (kind === 'rivals') {
+        const ids = text.split(/[\s,;]+/).filter(Boolean);
+        if (ids.join(' ') === now.rivals) continue;
+        const wrong = ids.filter(x => x === id || !teams.has(x));
+        if (wrong.length) { bad.push(`rivals: ${wrong.map(x => (x === id ? 'the club itself' : `unknown club ${x}`)).join(', ')}`); continue; }
+        if (ids.length > CLUB_LIMITS.rivals || new Set(ids).size !== ids.length) { bad.push(`rivals: at most ${CLUB_LIMITS.rivals} different clubs`); continue; }
+        edits.rivals = ids; what.push('rivals'); continue;
+      }
+    }
+    if (bad.length) { problems.push(`${who}, ${team.name}: ${bad.join('; ')}.`); return; }
+    if (!what.length) { unchanged++; return; }
+    changes.push({ id, name: team.name, edits, what });
+  });
+  return { changes, problems, unchanged, total: rows.length - 1 };
+}
+
+/** The summary shown before anything changes. */
+export function planSummary(plan) {
+  const lines = [];
+  lines.push(plan.changes.length ? `${plan.changes.length} club${plan.changes.length === 1 ? '' : 's'} will change:` : 'No club changes.');
+  for (const c of plan.changes.slice(0, 40)) lines.push(`  ${c.name}: ${c.what.join(', ')}`);
+  if (plan.changes.length > 40) lines.push(`  ... and ${plan.changes.length - 40} more`);
+  if (plan.unchanged) lines.push(`${plan.unchanged} row${plan.unchanged === 1 ? '' : 's'} left as they are.`);
+  if (plan.problems.length) { lines.push(`${plan.problems.length} row${plan.problems.length === 1 ? '' : 's'} can't be used and will be skipped:`); for (const p of plan.problems) lines.push(`  ${p}`); }
+  return lines.join('\n');
+}
+
+// The club's values before a bulk edit, for the fields the edit changes (what Undo puts back).
+function beforeOf(team, edits) {
+  const b = {};
+  if (edits.identity) { b.identity = {}; for (const k of Object.keys(edits.identity)) b.identity[k] = k === 'stadiumName' ? (team.stadiumNameDeal?.before ?? team.stadiumName) : (team[k] ?? ''); }
+  if (edits.standing) { b.standing = {}; for (const k of Object.keys(edits.standing)) b.standing[k] = k === 'passion' ? (team.passion ?? team.fanPassion) : team[k]; }
+  if (edits.cash !== undefined) b.cash = Math.round(team.budget ?? 0);
+  if (edits.owner !== undefined) b.owner = Math.round(team.owner?.yearly ?? 0);
+  if (edits.facilities) { b.facilities = { levels: {} }; for (const f of Object.keys(edits.facilities.levels)) b.facilities.levels[f] = team.facilities?.levels?.[f]; }
+  if (edits.rivals) b.rivals = [...(team.rivals ?? [])];
+  if (edits.logo !== undefined) b.logo = team.logo ?? null;
+  return b;
+}
+// The editor actions for one club, in order.
+function actionsFor(id, edits) {
+  const out = [];
+  if (edits.identity && Object.keys(edits.identity).length) out.push(['identity', { kind: 'club.identity', id, ...edits.identity }]);
+  if (edits.standing && Object.keys(edits.standing).length) out.push(['standing', { kind: 'club.standing', id, ...edits.standing }]);
+  if (edits.cash !== undefined) out.push(['money', { kind: 'club.cash', id, mode: 'set', amount: edits.cash }]);
+  if (edits.owner !== undefined) out.push(['owner money', { kind: 'club.owner', id, yearly: edits.owner }]);
+  if (edits.facilities) out.push(['facilities', { kind: 'club.facilities', id, levels: edits.facilities.levels }]);
+  if (edits.rivals) out.push(['rivals', { kind: 'club.rivals', id, rivals: edits.rivals }]);
+  if (edits.logo !== undefined) out.push(['logo', { kind: 'club.logo', id, logo: edits.logo }]);
+  return out;
+}
+// Runs a list of [{id, name, edits}] through the editor, screens refreshed once at the end. Returns {done, failed:[text]}.
+function runEdits(store, list) {
+  const failed = []; let done = 0;
+  const q = store.notifyMuted; store.notifyMuted = true;
+  try {
+    for (const c of list) {
+      let ok = 0;
+      for (const [what, payload] of actionsFor(c.id, c.edits)) {
+        let r; try { r = store.liveEdit(payload); } catch (e) { r = { success: false, key: `error ${e?.message ?? e}` }; }
+        if (r?.success || r?.key === 'ledit.club.error.nothing') ok++;
+        else failed.push(`${c.name}: ${what} not changed (${r?.key ?? 'no result'})`);
+      }
+      if (ok) done++;
+    }
+  } finally { store.notifyMuted = q; try { store.notify?.(); } catch { /* the game redraws later */ } }
+  return { done, failed };
+}
+
+/** Where the last bulk edit's undo is kept: the mod's own database (logos are too big for the settings storage), or memory. */
+export function memoryUndoDb() { let last = null; return { async get() { return last ? JSON.parse(JSON.stringify(last)) : null; }, async put(v) { last = JSON.parse(JSON.stringify(v)); }, async clear() { last = null; } }; }
+export function indexedUndoDb(idb = globalThis.indexedDB, name = 'wlf-mod-bulk-edit') {
+  let opening = null;
+  const open = () => (opening ??= new Promise((resolve, reject) => {
+    const req = idb.open(name, 1);
+    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('undo')) req.result.createObjectStore('undo'); };
+    req.onsuccess = () => resolve(req.result); req.onerror = () => { opening = null; reject(req.error); };
+  }));
+  const run = async (mode, work) => { const db = await open(); return new Promise((resolve, reject) => { const tx = db.transaction(['undo'], mode); let r; tx.oncomplete = () => resolve(r?.result); tx.onerror = tx.onabort = () => reject(tx.error); r = work(tx.objectStore('undo')); }); };
+  return { get: async () => (await run('readonly', s => s.get('last'))) ?? null, put: v => run('readwrite', s => s.put(v, 'last')), clear: () => run('readwrite', s => s.delete('last')) };
+}
+
+// Nothing during a match: the editor's own block (a pending or live match), and the live match screen.
+const bulkBlock = store => blockReason(store) ?? (store?.liveOn || store?.liveScreenHeld ? 'Not available while a match is on.' : null);
+/** Applies a plan (after he said yes): saves what Undo needs first, then the editor actions. Returns {ok, lines}. */
+export async function applyBulk(store, plan, undoDb) {
+  const block = bulkBlock(store);
+  if (block) return { ok: false, lines: [block] };
+  const teams = new Map((store.state.teams ?? []).map(t => [t.id, t]));
+  const list = plan.changes.filter(c => teams.has(c.id));
+  if (!list.length) return { ok: false, lines: ['Nothing to change.'] };
+  await undoDb.put({ career: careerKey(store.state), at: String(store.currentDate?.() ?? ''), clubs: list.map(c => ({ id: c.id, name: c.name, before: beforeOf(teams.get(c.id), c.edits) })) });
+  const r = runEdits(store, list);
+  const lines = [`Bulk edit: ${r.done} club${r.done === 1 ? '' : 's'} changed.`];
+  if (plan.problems.length) lines.push(`Skipped ${plan.problems.length} row${plan.problems.length === 1 ? '' : 's'}:`, ...plan.problems.map(p => `  ${p}`));
+  if (r.failed.length) lines.push('The game refused:', ...r.failed.map(f => `  ${f}`));
+  try { console.info(`[wlf-mod] bulk edit: ${r.done} clubs changed${r.failed.length ? `, ${r.failed.length} changes refused` : ''}${plan.problems.length ? `, ${plan.problems.length} rows skipped` : ''}`); } catch { /* no log */ }
+  return { ok: !r.failed.length, lines };
+}
+/** Puts the clubs of the last bulk edit back as they were (this career only). */
+export async function undoBulk(store, undoDb) {
+  const block = bulkBlock(store);
+  if (block) return { ok: false, lines: [block] };
+  const last = await undoDb.get();
+  if (!last || last.career !== careerKey(store.state)) return { ok: false, lines: ['There is no bulk edit to undo in this career.'] };
+  const teams = new Map((store.state.teams ?? []).map(t => [t.id, t]));
+  const list = last.clubs.filter(c => teams.has(c.id)).map(c => ({ id: c.id, name: teams.get(c.id).name, edits: c.before }));
+  const r = runEdits(store, list);
+  await undoDb.clear();
+  try { console.info(`[wlf-mod] bulk edit undone: ${r.done} clubs put back`); } catch { /* no log */ }
+  return { ok: !r.failed.length, lines: [`Undo: ${r.done} club${r.done === 1 ? '' : 's'} put back as they were.`, ...r.failed.map(f => `  ${f}`)] };
+}
+
+// Pictures: what kind a file is from its first bytes, and a logo the game accepts (PNG or WebP, at most 200 KB).
+export function pictureType(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes ?? []);
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+export function base64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+// The browser's canvas, as the game's own editor uses it to make a crest square and small (keeping transparency).
+const browserCanvas = {
+  async decode(bytes, mime) { return createImageBitmap(new Blob([bytes], { type: mime })); },
+  async encode(img, side, mime, quality) {
+    const c = document.createElement('canvas'); c.width = side; c.height = side;
+    const g = c.getContext('2d'); const k = Math.min(side / img.width, side / img.height, 1) || 1;
+    const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+    g.drawImage(img, Math.round((side - w) / 2), Math.round((side - h) / 2), w, h);
+    const blob = await new Promise(r => c.toBlob(r, mime, quality));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  },
+};
+/** A logo the game accepts from a picture of any size: {logo} (a data URL) or {error}. */
+export async function prepareLogo(bytes, canvas = browserCanvas) {
+  const type = pictureType(bytes);
+  if (!type) return { error: 'not a PNG, JPEG or WebP picture' };
+  if (type !== 'image/jpeg' && bytes.length <= LOGO_LIMIT.bytes) return { logo: `data:${type};base64,${base64(bytes)}` };
+  try {
+    const img = await canvas.decode(bytes, type);
+    for (const side of [LOGO_LIMIT.side, 384, 256, 128]) {
+      for (const q of [0.9, 0.82, 0.72, 0.6, 0.48]) {
+        const out = await canvas.encode(img, side, 'image/webp', q);
+        if (out && out.length <= LOGO_LIMIT.bytes && pictureType(out) === 'image/webp') return { logo: `data:image/webp;base64,${base64(out)}` };
+      }
+      const png = await canvas.encode(img, side, 'image/png');
+      if (png && png.length <= LOGO_LIMIT.bytes && pictureType(png) === 'image/png') return { logo: `data:image/png;base64,${base64(png)}` };
+    }
+    return { error: 'could not be made small enough' };
+  } catch (e) { return { error: `could not be read (${String(e?.message ?? e).slice(0, 80)})` }; }
+}
+export const logoAccepted = s => typeof s === 'string' && s.length <= LOGO_LIMIT.chars && LOGO_RE.test(s);
+
+/** The files in a ZIP (stored or deflated entries): [{name (without folders), bytes}]. Folders and system files are left out. */
+export async function readZip(input) {
+  const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let end = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error('not a ZIP file');
+  const count = v.getUint16(end + 10, true);
+  let p = v.getUint32(end + 16, true);
+  if (p === 0xffffffff || count === 0xffff) throw new Error('this ZIP is too large');
+  const out = [], utf8 = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error('damaged ZIP file');
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nameLen = v.getUint16(p + 28, true);
+    const extraLen = v.getUint16(p + 30, true), commentLen = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+    const full = utf8.decode(b.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    const name = full.split('/').pop();
+    if (!name || full.endsWith('/') || full.startsWith('__MACOSX/') || name.startsWith('._') || name.startsWith('.')) continue;
+    if (v.getUint32(local, true) !== 0x04034b50) throw new Error('damaged ZIP file');
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    const data = b.subarray(start, start + size);
+    if (method === 0) out.push({ name, bytes: data.slice() });
+    else if (method === 8) out.push({ name, bytes: new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) });
+    else throw new Error(`${name} is packed in a way the mod can't read (use a plain ZIP)`);
+  }
+  return out;
+}
+
+/** The loaded file (a CSV, or a ZIP with a CSV and pictures) made ready: {rows, pictures: Map} or {error}. */
+export async function readBulkFile(file, canvas = browserCanvas) {
+  const name = String(file?.name ?? '');
+  const bytes = file?.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(file?.bytes ?? []);
+  const text = b => new TextDecoder().decode(b);
+  if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+    let files; try { files = await readZip(bytes); } catch (e) { return { error: `${name}: ${e.message}` }; }
+    const sheets = files.filter(f => /\.csv$/i.test(f.name));
+    if (sheets.length !== 1) return { error: sheets.length ? `${name} has ${sheets.length} sheets (.csv); put only one in it.` : `${name} has no sheet (.csv) in it.` };
+    const pictures = new Map();
+    for (const f of files) if (/\.(png|jpe?g|webp)$/i.test(f.name)) pictures.set(f.name.toLowerCase(), await prepareLogo(f.bytes, canvas));
+    return { rows: parseCsv(text(sheets[0].bytes)), pictures, sheet: sheets[0].name };
+  }
+  return { rows: parseCsv(text(bytes)), pictures: new Map(), sheet: name };
+}
+
+// Opening and saving files the game's way: its file bridge (window.wlfFiles: the system's save and open dialogs, as the game uses
+// for its career backup). Never a control of the panel's own (a native pop-up control failed in the game under Proton); without the
+// bridge the panel says so.
+export function filesBridge(win = globalThis) {
+  const bridge = win?.wlfFiles;
+  if (!bridge || typeof bridge.pick !== 'function' || typeof bridge.keep !== 'function') return null;
+  return { keep: (name, bytes) => bridge.keep(name, bytes), pick: exts => bridge.pick(exts.map(e => e.replace(/^\./, ''))) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
 // Settings (the two default last names, bless and curse aggression, and the on/off switches), kept under one key in the game's
 // localStorage
 
@@ -1397,6 +1773,9 @@ function mountPanel(config) {
   const ui = { open: false, playerQuery: '', clubQuery: '', playerId: null, clubId: null, confirm: null, lines: [], settingsMsg: '' };
   // The scorebook's choices (club and season) and what was last read from the book; read again when the panel opens.
   const bk = { query: '', clubId: null, season: null, career: '', seasons: null, asked: '', key: '', rows: null };
+  // Bulk edit: the clubs the sheet is for (null: all), the search for a league or country, and the undo store.
+  const bulk = { scope: null, query: '', busy: false, undo: null, hasUndo: null };
+  const undoDb = () => (bulk.undo ??= (() => { try { return typeof indexedDB !== 'undefined' ? indexedUndoDb() : memoryUndoDb(); } catch { return memoryUndoDb(); } })());
   let names = loadSettings(storage, config);
   let curseName = names.curseLastName, blessName = names.blessLastName;
   // The last injury and time out picked (kept while the game is open, like the game editor's own boxes).
@@ -1483,6 +1862,11 @@ function mountPanel(config) {
   const runConfirmed = () => {
     let result;
     try { result = ui.confirm.run(); } catch (e) { result = { ok: false, lines: [`Error: ${e?.message ?? e}`] }; console.warn('[wlf-mod] panel action', e); }
+    if (result && typeof result.then === 'function') {
+      ui.confirm = null; ui.lines = ['Working...']; render();
+      result.then(report, e => { console.warn('[wlf-mod] panel action', e); report({ ok: false, lines: [`Error: ${e?.message ?? e}`] }); });
+      return;
+    }
     report(result);
   };
 
@@ -1655,6 +2039,59 @@ function mountPanel(config) {
       } else root.append(h('div', { class: 'muted' }, bk.seasons ? 'No results copied yet.' : 'Reading the book...'));
       if (s && typeof s.__wlfModOrigSeasonTurnParts !== 'function') root.append(h('div', { class: 'muted' }, "The copy at the season change isn't available in this game version; results are still copied after each day."));
       root.append(h('div', { class: 'muted' }, BOOK_NOTE));
+    }
+
+    // Bulk edit teams: a sheet of clubs out, the edited sheet (with logos, in a ZIP) back in, a summary, one yes; and undo.
+    root.append(h('h3', {}, 'Bulk edit teams'));
+    if (!state) root.append(h('div', { class: 'muted' }, 'No career loaded.'));
+    else {
+      const nameOf = id => (typeof globalThis.__wlfModCompName === 'function' ? globalThis.__wlfModCompName(id) : id);
+      const scopeLabel = bulk.scope ? `${bulk.scope.label} (${bulkClubs(state, bulk.scope).length} clubs)` : `All clubs (${bulkClubs(state).length})`;
+      root.append(h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Sheet for: ', h('b', {}, scopeLabel)),
+        bulk.scope ? h('button', { id: 'wlfm-bulk-all', onclick: () => { bulk.scope = null; render(); } }, 'All clubs') : null));
+      root.append(field('wlfm-bulk-q', bulk.query, v => { bulk.query = v; }, 'A league or country (2+ letters)'));
+      if (bulk.query.trim().length >= 2) {
+        const found = bulkScopes(state, bulk.query, nameOf).slice(0, 30);
+        root.append(found.length ? h('ul', {}, found.map(sc => h('li', { onclick: () => { bulk.scope = sc; bulk.query = ''; render(); } }, h('span', {}, sc.label), h('span', { class: 'muted' }, `${sc.count} clubs`))))
+          : h('div', { class: 'muted' }, 'No league or country found.'));
+      }
+      const files = filesBridge(window);
+      if (!files) root.append(h('div', { class: 'muted' }, "Saving and loading sheets needs the game's file dialogs, which this game version doesn't offer."));
+      const saveSheet = async () => {
+        if (!files) return;
+        const st = store()?.state; if (!st) return;
+        const name = `wlf-clubs-${bulk.scope ? bulk.scope.id : 'all'}.csv`.replace(/[^\w.-]+/g, '_');
+        let saved = false;
+        try { saved = await files.keep(name, new TextEncoder().encode(sheetText(st, bulk.scope))); } catch (e) { ui.lines = [`Not saved: ${e?.message ?? e}`]; render(); return; }
+        ui.lines = [saved ? `Sheet saved (${name}): ${bulkClubs(st, bulk.scope).length} clubs. Change what you like, leave the rest as it is, then load it below.` : 'Not saved.'];
+        render();
+      };
+      const loadSheet = async () => {
+        if (bulk.busy || !files) return;
+        const block = bulkBlock(store());
+        if (block) { ui.lines = [block]; render(); return; }
+        bulk.busy = true; ui.lines = ['Choose the edited sheet (.csv), or a ZIP with the sheet and its logo pictures.']; render();
+        try {
+          const file = await files.pick(['csv', 'zip']);
+          if (!file) { ui.lines = ['Nothing loaded.']; return; }
+          ui.lines = [`Reading ${file.name}...`]; render();
+          const got = await readBulkFile(file);
+          if (got.error) { ui.lines = [got.error]; return; }
+          const st = store()?.state;
+          const plan = bulkPlan(st, got.rows, got.pictures);
+          ui.lines = [];
+          if (!plan.changes.length) { ui.lines = [planSummary(plan)]; return; }
+          ask(`Bulk edit from ${got.sheet}:\n${planSummary(plan)}\n\nChange these clubs now? Undo last bulk edit puts them back.${firstEditWarning()}`,
+            () => applyBulk(store(), plan, undoDb()).then(r => { bulk.hasUndo = null; return r; }));
+        } catch (e) { ui.lines = [`Not loaded: ${e?.message ?? e}`]; } finally { bulk.busy = false; render(); }
+      };
+      if (bulk.hasUndo === null) { bulk.hasUndo = false; undoDb().get().then(u => { bulk.hasUndo = !!u && u.career === careerKey(store()?.state); render(); }, () => {}); }
+      root.append(h('div', { class: 'row' },
+        h('button', { id: 'wlfm-bulk-save', onclick: () => { saveSheet(); } }, 'Save sheet'),
+        h('button', { id: 'wlfm-bulk-load', onclick: () => { loadSheet(); } }, 'Load edited sheet'),
+        bulk.hasUndo ? h('button', { id: 'wlfm-bulk-undo', class: 'curse', onclick: () => ask('Undo last bulk edit: put those clubs\' names, details and logos back as they were?',
+          () => undoBulk(store(), undoDb()).then(r => { bulk.hasUndo = null; return r; })) }, 'Undo last bulk edit') : null));
+      root.append(h('div', { class: 'muted' }, 'One row per club, found by its id, so you can rename twice. For logos, put the sheet and the pictures (PNG, JPEG or WebP, any size) in one ZIP and write each picture\'s file name in the Logo file column.'));
     }
 
     // Match day extras: buttons only (no native select), saved like the switches below.
