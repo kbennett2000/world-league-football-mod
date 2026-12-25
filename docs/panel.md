@@ -112,6 +112,14 @@ every match day; younger players are left alone. The **Result** box says how man
 Not in the 1.1.0 download yet. Under **Settings**, tick **Keep everyone happy**. Any player at your club who is unsettled, in a
 dispute or asking to leave is settled straight away and his morale is filled up, and the same happens on every match day.
 
+## Scorebook (coming in the next version)
+
+Not in the 1.1.0 download yet. The **Scorebook** section shows your club's results for the season, newest season first. Type a
+club's name to see that club instead, press a season's button to change season, and **My club** takes you back. Each line is the
+date, the home club, the score (with "aet" or "pens" when there were any) and the away club, with the competition beside it. It
+only goes back as far as what the career still held on the day you first used it. To stop it copying, untick **Keep a scorebook
+of every result** under **Settings**.
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three

@@ -177,10 +177,12 @@ export const HOOK_CODE = 'static*prepareNextMatchParts(){const p=this.__wlfModPr
 export const ADVANCE_ANCHOR = 'static*advanceCalendarToParts(a,t=!1,o=!1){';
 export const ADVANCE_CODE = 'static*advanceCalendarToParts(...a){const k=this.__wlfModDepth|0;let d;try{d=this.state?this.currentDate():void 0}catch{}'
   + 'this.__wlfModDepth=k+1;let r;try{r=yield*this.__wlfModOrigAdvanceCalendarToParts(...a)}finally{this.__wlfModDepth=k}'
-  + 'try{if(!k&&!this.__wlfModPreparing&&d!==void 0&&this.state&&this.currentDate()>d)this.__wlfModMatchDay("advance")}catch{}return r}'
+  + 'try{if(!k&&!this.__wlfModPreparing&&d!==void 0&&this.state&&this.currentDate()>d)this.__wlfModMatchDay("advance")}catch{}'
+  + 'if(!k)try{const f=globalThis.__wlfModScorebook;typeof f=="function"&&f(this,"advance")}catch{}return r}'
   + 'static*__wlfModOrigAdvanceCalendarToParts(a,t=!1,o=!1){';
 export const SETTLE_ANCHOR = 'static async settleGuarded(){';
-export const SETTLE_CODE = 'static async settleGuarded(...a){const r=await this.__wlfModOrigSettleGuarded(...a);this.__wlfModMatchDay("load");return r}'
+export const SETTLE_CODE = 'static async settleGuarded(...a){const r=await this.__wlfModOrigSettleGuarded(...a);this.__wlfModMatchDay("load");'
+  + 'try{const f=globalThis.__wlfModScorebook;typeof f=="function"&&f(this,"load")}catch{}return r}'
   + 'static async __wlfModOrigSettleGuarded(){';
 // After one of the user's matches: every way his match ends (live screen, instant result, touchline ban, resumed match, sliced or
 // not) adopts the result through adoptLiveResult, which returns true only when it adopted the user's own next match. The wrapper
@@ -191,6 +193,30 @@ export const AFTER_MATCH_CODE = 'static adoptLiveResult(...a){const r=this.__wlf
   + 'if(r)try{const f=globalThis.__wlfModAfterMatch;typeof f=="function"?f(this,a[0]):console.warn("[wlf-mod] inbox after match: not loaded")}'
   + 'catch(e){try{console.warn("[wlf-mod] inbox after match: error "+String(e&&e.stack||e).slice(0,300))}catch{}}return r}'
   + 'static __wlfModOrigAdoptLiveResult(a,t,o){';
+// Scorebook (FINDINGS 13): the season change (seasonTurnParts) replaces the career's match lists. The wrapper tells wlf-mod.js
+// (globalThis.__wlfModScorebook) at every step of it ("turn", with the season that is ending), so the panel can keep hold of each
+// match list before the game lets go of it, and once at the end ("turned"), when it copies them. Each step only adds the lists it
+// has not seen to a set; the copying itself happens later, outside the season change. Throws and early returns pass through
+// unchanged. A line before the game's competition name function hands the panel the game's names (globalThis.__wlfModCompName).
+// Both are optional: when either is missing after a game update, both are left out, the rest installs, and the book still copies
+// after each calendar advance and on load (the panel says the season change copy is not available).
+export const SEASON_ANCHOR = 'static*seasonTurnParts(){';
+export const SEASON_CODE = 'static*seasonTurnParts(...a){const B=(t,y)=>{try{const f=globalThis.__wlfModScorebook;typeof f=="function"&&f(this,t,y)}'
+  + 'catch(e){try{console.warn("[wlf-mod] scorebook: error "+String(e&&e.stack||e).slice(0,300))}catch{}}};let y;try{y=this.state&&this.state.seasonYear}catch{}'
+  + 'const g=this.__wlfModOrigSeasonTurnParts(...a);let m="next",v,d=!1;'
+  + 'try{for(;;){B("turn",y);const s=g[m](v);if(s.done){d=!0;B("turned",y);return s.value}try{v=yield s.value;m="next"}catch(e){m="throw";v=e}}}'
+  + 'finally{if(!d)try{g.return()}catch{}}}'
+  + 'static*__wlfModOrigSeasonTurnParts(){';
+export const SEASON_ORIGINAL = '__wlfModOrigSeasonTurnParts';
+export const COMP_NAME_RE = new RegExp(`(?<=[;}])function (${'[A-Za-z_$][\\w$]*'})\\(e,a=[A-Za-z_$][\\w$]*\\.peekState\\(\\)\\?\\.leagues,t\\)\\{const o=a\\?\\.find\\(d=>d\\.id===e\\);if\\(o\\)return [A-Za-z_$][\\w$]*\\(o,t\\);if\\(e\\.startsWith\\("youth:"\\)\\)`, 'g');
+export const compNameCode = fn => `globalThis.__wlfModCompName=k=>${fn}(String(k));`;
+/** Where the scorebook's two pieces go, or {problem} when either can't be found exactly once. */
+export function scorebookInsert(src) {
+  const n = countOf(src, SEASON_ANCHOR), names = [...src.matchAll(COMP_NAME_RE)];
+  if (n !== 1) return { problem: `scorebook season change copy left out: expected exactly 1 of ${JSON.stringify(SEASON_ANCHOR)}, found ${n}` };
+  if (names.length !== 1) return { problem: `scorebook season change copy left out: expected exactly 1 competition name function, found ${names.length}` };
+  return { at: names[0].index, code: compNameCode(names[0][1]) };
+}
 /** Each anchor in the game's main script and what replaces it. The replacement keeps the anchor's function as __wlfModOrig…. */
 export const REPLACEMENTS = [[HOOK_ANCHOR, () => HOOK_CODE], [ADVANCE_ANCHOR, () => ADVANCE_CODE], [SETTLE_ANCHOR, () => SETTLE_CODE],
   [AFTER_MATCH_ANCHOR, () => AFTER_MATCH_CODE]];
@@ -319,6 +345,13 @@ export function patchMain(src) {
   if (injury.problem) refuse(`main script: ${injury.problem}`);
   out = out.slice(0, injury.at) + injury.code + out.slice(injury.at);
   if (countOf(out, '__wlfModInjury=') !== 1) refuse('main script: patch did not apply as expected');
+  if (!scorebookInsert(src).problem) {
+    const book = scorebookInsert(out);
+    if (book.problem) refuse(`main script: ${book.problem}`);
+    out = out.slice(0, book.at) + book.code + out.slice(book.at);
+    out = out.replace(SEASON_ANCHOR, () => SEASON_CODE);
+    if (countOf(out, SEASON_ORIGINAL) !== 2 || countOf(out, SEASON_CODE) !== 1 || countOf(out, '__wlfModCompName=') !== 1) refuse('main script: patch did not apply as expected');
+  }
   if (!matchExtrasProblem(src)) {
     for (const [anchor, code] of MATCH_REPLACEMENTS) out = out.replace(anchor, code);
     for (const orig of MATCH_ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
@@ -347,7 +380,7 @@ export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
 export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
 export const STAY_YOUNG_AGES = [18, 40];
 export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false,
-  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25, keepHappy: false };
+  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25, keepHappy: false, scorebook: true };
 
 export function loadConfig(file) {
   let cfg;
@@ -357,7 +390,7 @@ export function loadConfig(file) {
   for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = structuredClone(v);
   const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean',
     runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object',
-    stayYoung: 'boolean', stayYoungAge: 'number', keepHappy: 'boolean' };
+    stayYoung: 'boolean', stayYoungAge: 'number', keepHappy: 'boolean', scorebook: 'boolean' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {
@@ -410,7 +443,7 @@ let builtHere = null;
 export function modBuild() {
   if (builtHere) return builtHere;
   const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
-    ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
+    ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]), SEASON_ANCHOR, SEASON_CODE, COMP_NAME_RE.source, compNameCode('FN'),
     INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG];
   builtHere = { version: modVersion(), code: sha256(JSON.stringify(parts)).slice(0, 16) };
   return builtHere;
@@ -752,6 +785,8 @@ async function applyFromBackup({ game, p, source = p.asar, config, header, exeOr
   fs.writeFileSync(mainFile, patchMain(mainSrc));
   const extras = matchExtrasProblem(mainSrc);
   log(extras ? `${extras} (everything else installs; the panel says they are not available)` : 'match day extras: hooks added (match setup and instant result)');
+  const book = scorebookInsert(mainSrc);
+  log(book.problem ? `${book.problem} (everything else installs; the book still copies on load and after each day)` : 'scorebook: season change copy added');
   fs.writeFileSync(indexFile, patchIndex(fs.readFileSync(indexFile, 'utf8')));
   fs.writeFileSync(path.join(assets, 'wlf-mod.js'), buildPanel(config));
   log(`patched ${path.relative(src, mainFile)}, dist/index.html; added dist/assets/wlf-mod.js`);

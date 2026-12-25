@@ -725,3 +725,27 @@ An update is built from the verified backup's original `app.asar`, never from th
 the final swap (which restores the originals if it fails). A failed update therefore leaves the mod the game had, or the
 originals; the launch option starts the game either way and its notification says which ("mod not updated … started with the
 mod it already had").
+
+## 13. Scorebook: what the career keeps of past seasons, and when it lets go (added for the next version)
+
+**What the career keeps.** Every club's matches for the current season only, in `state.fixtures` (league), `state.friendlies`,
+each cup's `fixtures` (and `seal.fixtures`, `heldFixtures`), `state.clubWorld.fixtures` and the division play-offs. A played
+match has `played`, `homeScore`/`awayScore` (overridden by `awardedHomeScore`/`awardedAwayScore` when a result is awarded),
+`duration` (120 after extra time, from the match engine's `duration:this.extraTime?120:90`), and `penaltyScore` ("4-3") after a
+shoot-out. Every match id starts with its season ("2026_nat_eng_r1_m0", "2026_world_…", "2026_friendly_…"); leagues on a
+calendar year also carry `localSeason`.
+
+**When it lets go.** In `seasonTurnParts`, right after the game's own archive is made:
+`const he=this.state.seasonYear,be=this.sharedClock?null:azn(this.state,he,g);this.state.fixtures=fe,…`. Cups, friendlies and the
+club world are replaced in later steps of the same season change. The game's archive (`azn`, written to the game's own database)
+holds only the manager's club's played matches, plus league tables and cup summaries, so other clubs' results are gone after the
+season change. The season's end is recorded in `state.seasonHistory` (national and cup champions, by id), which every later save
+keeps: the book fingerprints it to tell timelines apart.
+
+**The season change is long.** On a made-up career with every result filled in and the match-playing steps skipped, the season
+change took about 107,000 steps (`yield`s, most from nested generators). So the wrapper only adds the match lists it hasn't seen to a set at
+each step (a few reference checks) and copies them once when it ends, outside the season change. In the real game the season
+change also plays every remaining local match and the overdue cup rounds, one engine run each; the book adds nothing to that.
+
+**Size.** One season of a full world (about 63,000 to 66,000 matches, 4,393 clubs) is about 1.3 MB (21 bytes a match) in the book (club and competition names
+included), too much for the browser's small localStorage, so the book has its own IndexedDB database, `wlf-mod-scorebook`.

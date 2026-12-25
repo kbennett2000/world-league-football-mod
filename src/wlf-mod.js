@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -606,11 +606,358 @@ export function installMatchExtras(target, config = BUILT_IN_CONFIG, storage = n
 export const matchExtrasAvailable = store => !!store && typeof store.__wlfModOrigRunEngine === 'function' && typeof store.__wlfModOrigLiveMatchSetup === 'function';
 
 // ---------------------------------------------------------------------------------------------------------------------------
+// Scorebook (docs/developers/FINDINGS.md section 13): the mod's own copy of every final score the career holds, so past seasons
+// can still be looked up after the game drops them. The career keeps every club's matches for the current season only; at the
+// season change (seasonTurnParts) the game replaces the match list and archives only the manager's own club's matches (in its own
+// database, which the mod never reads or writes).
+//
+// It only reads the career (no editor action, so a career is never marked as edited) and keeps its copy in a database of its own
+// (BOOK.db, in the game's browser storage, separate from the game's databases and from the career save). One book per career
+// (careerSeed). Per career and season one record holds the club and competition names, and one record per match day holds that
+// day's scores as compact rows [competition, home, away, home goals, away goals, extra time / penalties].
+//
+// When it copies: when a career is loaded or continued, after each calendar advance (in idle time, a moment later), and at the
+// season change (the wrapper around seasonTurnParts keeps hold of every match list the game replaces while the season changes,
+// and copies them once when it ends). A loaded save is the truth for the seasons it still holds: every copied match of those
+// seasons on or after the save's earliest match is replaced by the save's own, matches dated after the save's day are dropped,
+// and a past season is dropped when the save's record of that season (its champions) differs from the one the book was made with.
+
+export const BOOK = { db: 'wlf-mod-scorebook', version: 1, wait: 1500 };
+export const BOOK_NOTE = 'The scorebook only goes back as far as what this career still held on the day you first used it.';
+
+/** Every list of matches the career holds (league, friendlies, cups, club world, division play-offs). */
+export function fixtureLists(state) {
+  const out = [];
+  const add = a => { if (Array.isArray(a) && a.length) out.push(a); };
+  if (!state || typeof state !== 'object') return out;
+  add(state.fixtures); add(state.friendlies);
+  for (const c of Array.isArray(state.cups) ? state.cups : []) { add(c?.fixtures); add(c?.seal?.fixtures); add(c?.heldFixtures); }
+  add(state.clubWorld?.fixtures);
+  const po = state.divisionPlayoffs;
+  if (Array.isArray(po)) for (const p of po) add(p?.fixtures); else if (po && typeof po === 'object') { add(po.fixtures); for (const p of Object.values(po)) add(p?.fixtures); }
+  return out;
+}
+
+/** A played match's final score: {date, comp, home, away, hs, as, x}, or null. x: '' | 'e' (extra time) | 'p4-3' | 'ep4-3'. */
+export function resultRow(f, today = '') {
+  if (!f || typeof f !== 'object' || !f.played) return null;
+  const hs = f.awardedHomeScore ?? f.homeScore, as = f.awardedAwayScore ?? f.awayScore;
+  if (!Number.isFinite(hs) || !Number.isFinite(as) || typeof f.homeTeamId !== 'string' || typeof f.awayTeamId !== 'string') return null;
+  let pens = '';
+  if (typeof f.penaltyScore === 'string' && /^\d+-\d+$/.test(f.penaltyScore)) pens = f.penaltyScore;
+  else if (Array.isArray(f.shootout) && Number.isFinite(f.shootout[0])) pens = `${f.shootout[0]}-${f.shootout[1]}`;
+  else if (f.shootout && Number.isFinite(f.shootout.home)) pens = `${f.shootout.home}-${f.shootout.away}`;
+  const x = (f.duration > 90 ? 'e' : '') + (pens ? `p${pens}` : '');
+  const date = typeof f.date === 'string' && /^\d{4}-\d\d-\d\d/.test(f.date) ? f.date.slice(0, 10) : today;
+  return date ? { date, comp: String(f.leagueId ?? ''), home: f.homeTeamId, away: f.awayTeamId, hs, as, x } : null;
+}
+
+/** The July-to-June season a day falls in (the game's season changes on 1 July): "2027-03-01" is in 2026. */
+export const dateSeason = d => (typeof d === 'string' && /^\d{4}-\d\d/.test(d) ? Number(d.slice(0, 4)) - (d.slice(5, 7) < '07' ? 1 : 0) : NaN);
+/**
+ * The season (July to June, as the career's) a match counts for: the season its id starts with (the game names every match
+ * "<season>_..."), else the season its date falls in, else the career's season. Leagues on a calendar year (localSeason) go by
+ * their date, so their matches sit with the other matches played in the same months.
+ */
+export function seasonOf(f, year) {
+  const near = y => Number.isInteger(y) && (!Number.isInteger(year) || Math.abs(y - year) <= 1);
+  if (!Number.isInteger(f?.localSeason)) { const y = Number(/^(\d{4})_/.exec(String(f?.id ?? ''))?.[1]); if (near(y)) return y; }
+  const d = dateSeason(f?.date);
+  return near(d) ? d : year;
+}
+export const careerKey = state => (state && (typeof state.careerSeed === 'number' || typeof state.careerSeed === 'string') && String(state.careerSeed)) || '';
+
+/** A short fingerprint of how a season ended (its national and cup champions), from the career's season history entry. */
+export function seasonFingerprint(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const text = JSON.stringify([entry.seasonYear,
+    (entry.nationalChampions ?? []).map(c => [c?.leagueId ?? '', c?.championId ?? c?.champion ?? '']),
+    (entry.cupChampions ?? []).map(c => [c?.competitionId ?? '', c?.winnerId ?? c?.winner ?? '']), entry.tier1Champion ?? '']);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+const historyOf = (state, season) => (Array.isArray(state?.seasonHistory) ? state.seasonHistory.find(e => e?.seasonYear === season) : undefined);
+
+// One season of the book in memory. Names are kept in lists (rows point into them) that only ever grow within a season.
+function bookSeason(career, season, meta) {
+  const b = { career, season, clubs: [], comps: [], ci: new Map(), mi: new Map(), days: new Map(), keys: new Set(), fp: meta?.fp ?? null, grew: false };
+  for (const [id, name] of meta?.clubs ?? []) { b.ci.set(id, b.clubs.length); b.clubs.push([id, name]); }
+  for (const [id, name] of meta?.comps ?? []) { b.mi.set(id, b.comps.length); b.comps.push([id, name]); }
+  return b;
+}
+const metaOf = b => ({ career: b.career, season: b.season, clubs: b.clubs, comps: b.comps, fp: b.fp });
+const rowKey = (date, comp, home, away) => `${date}|${comp}|${home}|${away}`;
+function addDayRows(b, date, rows) {
+  const list = b.days.get(date) ?? [];
+  b.days.set(date, list);
+  for (const r of rows) {
+    const key = rowKey(date, b.comps[r[0]]?.[0], b.clubs[r[1]]?.[0], b.clubs[r[2]]?.[0]);
+    if (!b.keys.has(key)) { b.keys.add(key); list.push(r); }
+  }
+}
+function addResult(b, r, names) {
+  const key = rowKey(r.date, r.comp, r.home, r.away);
+  if (b.keys.has(key)) return false;
+  const idx = (map, list, id, name) => {
+    let i = map.get(id);
+    if (i === undefined) { i = list.length; map.set(id, i); list.push([id, name(id)]); b.grew = true; }
+    return i;
+  };
+  const row = [idx(b.mi, b.comps, r.comp, names.comp), idx(b.ci, b.clubs, r.home, names.club), idx(b.ci, b.clubs, r.away, names.club), r.hs, r.as];
+  if (r.x) row.push(r.x);
+  b.keys.add(key);
+  const list = b.days.get(r.date) ?? [];
+  list.push(row);
+  b.days.set(r.date, list);
+  return true;
+}
+/** Decodes one season's stored rows for one club (or every club), in date order. */
+export function decodeMatches(meta, days, clubId = null) {
+  const out = [];
+  for (const d of [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+    let rows; try { rows = JSON.parse(d.rows); } catch { continue; }
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const home = meta.clubs[r[1]], away = meta.clubs[r[2]], comp = meta.comps[r[0]];
+      if (!home || !away) continue;
+      if (clubId && home[0] !== clubId && away[0] !== clubId) continue;
+      out.push({ date: d.date, comp: comp?.[0] ?? '', compName: comp?.[1] ?? '', home: home[0], homeName: home[1], away: away[0], awayName: away[1], hs: r[3], as: r[4], x: r[5] ?? '' });
+    }
+  }
+  return out;
+}
+/** "2-1", "1-1 aet, pens 4-3". */
+export function scoreText(m) {
+  const pens = /p(\d+-\d+)/.exec(m.x ?? '')?.[1];
+  return `${m.hs}-${m.as}${String(m.x ?? '').startsWith('e') ? ' aet' : ''}${pens ? `${String(m.x).startsWith('e') ? ',' : ''} pens ${pens}` : ''}`;
+}
+
+/** The book's storage in memory (tests, and when the browser has no database). Values are copied in and out, as a database does. */
+export function memoryBookDb() {
+  const seasons = new Map(), days = new Map();
+  const copy = v => JSON.parse(JSON.stringify(v));
+  return {
+    seasons, days,
+    async metas(career) { return [...seasons.values()].filter(m => m.career === career).map(copy); },
+    async putMeta(meta) { seasons.set(`${meta.career}|${meta.season}`, copy(meta)); },
+    async getDays(career, season) { return [...days.values()].filter(d => d.career === career && d.season === season).map(copy); },
+    async getDay(career, season, date) { const d = days.get(`${career}|${season}|${date}`); return d ? copy(d) : null; },
+    async putDays(career, season, list) { for (const d of list) days.set(`${career}|${season}|${d.date}`, copy({ career, season, date: d.date, rows: d.rows })); },
+    async deleteDays(career, season, from) { for (const [k, d] of days) if (d.career === career && d.season === season && d.date >= from) days.delete(k); },
+    async deleteSeason(career, season) { seasons.delete(`${career}|${season}`); await this.deleteDays(career, season, ''); },
+  };
+}
+
+/** The book's storage in the browser: its own IndexedDB database (BOOK.db), never the game's. Opened on first use. */
+export function indexedBookDb(idb = globalThis.indexedDB, name = BOOK.db) {
+  let opening = null;
+  const open = () => (opening ??= new Promise((resolve, reject) => {
+    const req = idb.open(name, BOOK.version);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('seasons')) db.createObjectStore('seasons', { keyPath: ['career', 'season'] });
+      if (!db.objectStoreNames.contains('days')) db.createObjectStore('days', { keyPath: ['career', 'season', 'date'] });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => { opening = null; reject(req.error); };
+  }));
+  const run = async (stores, mode, work) => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(stores, mode);
+      let out;
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+      out = work(tx);
+    }).then(v => (v && typeof v.result !== 'undefined' && 'readyState' in v ? v.result : v));
+  };
+  const K = globalThis.IDBKeyRange;
+  const dayRange = (career, season, from = '') => K.bound([career, season, from], [career, season, '\uffff']);
+  return {
+    async metas(career) { return run(['seasons'], 'readonly', tx => tx.objectStore('seasons').getAll(K.bound([career, -Infinity], [career, Infinity]))); },
+    async putMeta(meta) { await run(['seasons'], 'readwrite', tx => { tx.objectStore('seasons').put(meta); }); },
+    async getDays(career, season) { return run(['days'], 'readonly', tx => tx.objectStore('days').getAll(dayRange(career, season))); },
+    async getDay(career, season, date) { return (await run(['days'], 'readonly', tx => tx.objectStore('days').get([career, season, date]))) ?? null; },
+    async putDays(career, season, list) { await run(['days'], 'readwrite', tx => { const s = tx.objectStore('days'); for (const d of list) s.put({ career, season, date: d.date, rows: d.rows }); }); },
+    async deleteDays(career, season, from) { await run(['days'], 'readwrite', tx => { tx.objectStore('days').delete(dayRange(career, season, from)); }); },
+    async deleteSeason(career, season) { await run(['seasons', 'days'], 'readwrite', tx => { tx.objectStore('seasons').delete([career, season]); tx.objectStore('days').delete(dayRange(career, season)); }); },
+  };
+}
+
+/**
+ * The scorebook. handle(store, phase, year) is what the game's hooks call (phase 'load', 'advance', 'turn', 'turned'); it never
+ * waits and never throws. All reading and writing happens a moment later, one job at a time. Returns {handle, seasons, matches, idle}.
+ */
+export function createScorebook({ db, enabled = () => true, compName = id => id, timers = globalThis, log = console, wait = BOOK.wait } = {}) {
+  let live = null; // {state, career, books: Map(season → book), seen: WeakSet of fixtures already copied}
+  let turn = null; // {year, lists: Set} while a season change runs
+  let queue = Promise.resolve();
+  let advanceTimer = null;
+  const say = (text, warn) => { try { (warn ? log.warn : log.info).call(log, `[wlf-mod] scorebook: ${text}`); } catch { /* no log */ } };
+  const job = work => { queue = queue.then(work).catch(e => say(`error ${String(e?.stack ?? e).split('\n').slice(0, 3).join(' <- ').slice(0, 300)}`, true)); return queue; };
+  const later = work => new Promise(resolve => { timers.setTimeout(() => resolve(job(work)), 0); });
+
+  const namesFor = state => {
+    const teams = new Map((state.teams ?? []).map(t => [t?.id, t?.name]));
+    const comps = new Map();
+    return {
+      club: id => String(teams.get(id) ?? id),
+      comp: id => { if (!comps.has(id)) { let n = ''; try { n = compName(id); } catch { /* the game's name for it is unavailable */ } comps.set(id, String(n || id)); } return comps.get(id); },
+    };
+  };
+  const bookFor = async (season, metas) => {
+    let b = live.books.get(season);
+    if (!b) { b = bookSeason(live.career, season, metas?.get(season) ?? (await db.metas(live.career)).find(m => m.season === season)); live.books.set(season, b); }
+    return b;
+  };
+  // Copies every played match in these lists that this career's book doesn't have yet. Returns the days that changed.
+  const absorb = async (lists, year, today, state, metas) => {
+    const names = namesFor(state), changed = new Map();
+    for (const list of lists) for (const f of list) {
+      if (!f || typeof f !== 'object' || live.seen.has(f)) continue;
+      const r = resultRow(f, today);
+      if (!r) continue;
+      live.seen.add(f);
+      const b = await bookFor(seasonOf(f, year), metas);
+      if (!b.days.has(r.date)) { const old = await db.getDay(live.career, b.season, r.date); if (old) { try { addDayRows(b, r.date, JSON.parse(old.rows)); } catch { /* unreadable day: rewritten */ } } }
+      if (addResult(b, r, names)) { if (!changed.has(b)) changed.set(b, new Set()); changed.get(b).add(r.date); }
+    }
+    return changed;
+  };
+  const write = async changed => {
+    for (const [b, dates] of changed) {
+      if (b.grew) { await db.putMeta(metaOf(b)); b.grew = false; }
+      await db.putDays(b.career, b.season, [...dates].map(date => ({ date, rows: JSON.stringify(b.days.get(date) ?? []) })));
+    }
+  };
+  const count = changed => [...changed.values()].reduce((a, s) => a + s.size, 0);
+
+  // A career was loaded (or is seen for the first time): the save is the truth for what it holds.
+  const load = async (store, state, career) => {
+    live = { state, career, books: new Map(), seen: new WeakSet() };
+    const today = String(store.currentDate?.() ?? ''), year = state.seasonYear;
+    const metas = new Map((await db.metas(career)).map(m => [m.season, m]));
+    // For each season and competition the save holds, the day of its first match: from that day on the save has every match of it.
+    const lists = fixtureLists(state), first = new Map();
+    for (const list of lists) for (const f of list) {
+      if (!f || typeof f !== 'object' || typeof f.date !== 'string' || !/^\d{4}-\d\d-\d\d/.test(f.date)) continue;
+      const s = seasonOf(f, year), c = String(f.leagueId ?? ''), d = f.date.slice(0, 10);
+      if (!first.has(s)) first.set(s, new Map());
+      const m = first.get(s);
+      if (!m.has(c) || d < m.get(c)) m.set(c, d);
+    }
+    let dropped = 0;
+    for (const [s, meta] of metas) {
+      const h = historyOf(state, s), fp = seasonFingerprint(h);
+      // A season that hasn't happened in this save, or that ended differently in it: dropped.
+      if ((!first.has(s) && s > year && !h) || (fp && meta.fp && fp !== meta.fp)) { await db.deleteSeason(career, s); metas.delete(s); dropped++; continue; }
+      if (fp && !meta.fp) await db.putMeta({ ...meta, fp });
+      // Matches after the save's day haven't happened in it.
+      if (today) await db.deleteDays(career, s, `${today}\u0000`);
+      const m = first.get(s);
+      if (!m) continue;
+      // From each competition's first match in the save on, the save's own matches replace the book's.
+      const from = [...m.values()].reduce((a, d) => (d < a ? d : a), '\uffff');
+      const comps = (meta.comps ?? []).map(([id]) => m.get(id));
+      const pruned = [];
+      for (const d of await db.getDays(career, s)) {
+        if (d.date < from) continue;
+        let rows; try { rows = JSON.parse(d.rows); } catch { rows = []; }
+        const keep = rows.filter(r => !(comps[r[0]] !== undefined && d.date >= comps[r[0]]));
+        if (keep.length !== rows.length) pruned.push({ date: d.date, rows: JSON.stringify(keep) });
+      }
+      if (pruned.length) await db.putDays(career, s, pruned);
+    }
+    for (const s of first.keys()) await bookFor(s, metas);
+    const changed = await absorb(lists, year, today, state, metas);
+    for (const b of live.books.values()) if (b.grew || !metas.has(b.season)) { await db.putMeta(metaOf(b)); b.grew = false; }
+    await write(changed);
+    say(`career loaded: ${count(changed)} match days copied (${[...first.keys()].sort().join(', ') || 'no season'})${dropped ? `, ${dropped} season${dropped === 1 ? '' : 's'} from another timeline dropped` : ''}`);
+  };
+  const advance = async (store, state) => {
+    if (!live || live.state !== state) return;
+    const changed = await absorb(fixtureLists(state), state.seasonYear, String(store.currentDate?.() ?? ''), state);
+    if (changed.size) await write(changed);
+  };
+  const turned = async (store, state, career, year, lists) => {
+    if (!live || live.career !== career) await load(store, state, career);
+    if (live.state !== state) live.state = state;
+    const changed = await absorb([...lists, ...fixtureLists(state)], year, String(store.currentDate?.() ?? ''), state);
+    await write(changed);
+    const b = await bookFor(year), fp = seasonFingerprint(historyOf(state, year));
+    if (fp && b.fp !== fp) { b.fp = fp; await db.putMeta(metaOf(b)); }
+    live.books.delete(year); // a finished season is only read from the database from now on
+    say(`season ${year} kept: ${count(changed)} match days copied at the season change`);
+  };
+
+  function handle(store, phase, year) {
+    try {
+      // Inside a season change (tens of thousands of steps): only note the match lists, nothing else.
+      if (phase === 'turn' && turn) { for (const list of fixtureLists(store?.state)) turn.lists.add(list); return; }
+      if (!enabled()) return;
+      const state = store?.state;
+      if (!state || store.placeholder) return;
+      const career = careerKey(state);
+      if (!career) return;
+      if (phase === 'turn') {
+        if (!turn) turn = { year: Number.isInteger(year) ? year : state.seasonYear, lists: new Set() };
+        for (const list of fixtureLists(state)) turn.lists.add(list);
+        return;
+      }
+      if (phase === 'turned') {
+        const t = turn ?? { year: Number.isInteger(year) ? year : state.seasonYear, lists: new Set() };
+        turn = null;
+        later(() => turned(store, state, career, t.year, [...t.lists]));
+        return;
+      }
+      if (turn) return; // nothing else while a season change runs
+      if (phase === 'load' || !live || live.state !== state || live.career !== career) {
+        live = { state, career, books: new Map(), seen: new WeakSet() }; // claimed now, filled a moment later
+        later(() => load(store, state, career));
+        return;
+      }
+      if (phase === 'advance') {
+        if (advanceTimer) return;
+        advanceTimer = timers.setTimeout(() => { advanceTimer = null; job(() => advance(store, state)); }, wait);
+      }
+    } catch (e) { say(`error ${String(e?.message ?? e).slice(0, 200)}`, true); }
+  }
+  return {
+    handle,
+    /** Waits until every copy asked for so far is written. */
+    idle: async () => { while (advanceTimer) await new Promise(r => timers.setTimeout(r, 20)); await new Promise(r => timers.setTimeout(r, 0)); await queue; },
+    /** The seasons this career's book holds, newest first. */
+    seasons: career => job(async () => (await db.metas(career)).map(m => m.season)).then(s => [...new Set(s)].sort((a, b) => b - a)),
+    /** One club's matches in one season, in date order. */
+    matches: (career, season, clubId) => job(async () => {
+      const meta = (await db.metas(career)).find(m => m.season === season);
+      return meta ? decodeMatches(meta, await db.getDays(career, season), clubId) : [];
+    }),
+  };
+}
+
+/** Registers the scorebook the game's hooks call (globalThis.__wlfModScorebook). */
+export function installScorebook(target, config = BUILT_IN_CONFIG, storage = null, db = null) {
+  let book = null;
+  const get = () => {
+    if (book) return book;
+    let store = db;
+    try { store ??= typeof globalThis.indexedDB !== 'undefined' && globalThis.IDBKeyRange ? indexedBookDb() : memoryBookDb(); } catch { store = memoryBookDb(); }
+    book = createScorebook({ db: store, enabled: () => loadSettings(storage, config).scorebook,
+      compName: id => (typeof globalThis.__wlfModCompName === 'function' ? globalThis.__wlfModCompName(id) : id) });
+    return book;
+  };
+  target.__wlfModScorebook = (store, phase, year) => { try { get().handle(store, phase, year); } catch { /* never in the game's way */ } };
+  target.__wlfModBook = get;
+  return get;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
 // Settings (the two default last names, bless and curse aggression, and the on/off switches), kept under one key in the game's
 // localStorage
 
 /** The on/off settings. Each is on unless the config or the panel turns it off (a config from before a switch existed has none). */
-export const SWITCHES = ['preMatchBless', 'logoPreview', 'inboxAfterMatch'];
+export const SWITCHES = ['preMatchBless', 'logoPreview', 'inboxAfterMatch', 'scorebook'];
 /** The match day extras with four strengths (off, low, medium, high). */
 export const LEVEL_SETTINGS = ['runUpTheScore', 'weakenOpponent'];
 
@@ -1048,6 +1395,8 @@ function mountPanel(config) {
   const storage = (() => { try { return window.localStorage; } catch { return null; } })();
   const store = () => globalThis.__wlfModStore;
   const ui = { open: false, playerQuery: '', clubQuery: '', playerId: null, clubId: null, confirm: null, lines: [], settingsMsg: '' };
+  // The scorebook's choices (club and season) and what was last read from the book; read again when the panel opens.
+  const bk = { query: '', clubId: null, season: null, career: '', seasons: null, asked: '', key: '', rows: null };
   let names = loadSettings(storage, config);
   let curseName = names.curseLastName, blessName = names.blessLastName;
   // The last injury and time out picked (kept while the game is open, like the game editor's own boxes).
@@ -1114,7 +1463,7 @@ function mountPanel(config) {
     return el;
   };
 
-  const setOpen = open => { ui.open = open; root.style.display = open ? 'block' : 'none'; if (open) render(); };
+  const setOpen = open => { ui.open = open; root.style.display = open ? 'block' : 'none'; if (open) { bk.seasons = null; bk.asked = ''; bk.key = ''; render(); } };
   toggle.addEventListener('click', () => setOpen(!ui.open));
   const hk = parseHotkey(config.hotkey);
   window.addEventListener('keydown', e => {
@@ -1267,6 +1616,47 @@ function mountPanel(config) {
 
     if (ui.lines.length) root.append(h('h3', {}, 'Result'), h('div', { class: 'box log' }, ui.lines.join('\n')));
 
+    // Scorebook: a club (his own unless he finds another), a season (buttons), and that club's matches in date order.
+    root.append(h('h3', {}, 'Scorebook'));
+    const bookApi = typeof globalThis.__wlfModBook === 'function' ? globalThis.__wlfModBook() : null;
+    const career = careerKey(state);
+    if (!names.scorebook) root.append(h('div', { class: 'muted' }, 'The scorebook is off (Settings, below).'));
+    else if (!state || !career || !bookApi) root.append(h('div', { class: 'muted' }, 'No career loaded.'));
+    else {
+      if (bk.career !== career) Object.assign(bk, { career, clubId: null, season: null, seasons: null, asked: '', key: '', rows: null });
+      const clubId = bk.clubId && (state.teams ?? []).some(t => t.id === bk.clubId) ? bk.clubId : state.userTeamId;
+      const clubName = (state.teams ?? []).find(t => t.id === clubId)?.name ?? clubId;
+      root.append(field('wlfm-bq', bk.query, v => { bk.query = v; }, 'Find a club (2+ letters)'));
+      if (bk.query.trim().length >= 2) {
+        const found = searchClubs(state, bk.query);
+        root.append(found.length ? h('ul', {}, found.map(c => h('li', { onclick: () => { bk.clubId = c.id; bk.query = ''; bk.key = ''; render(); } }, h('span', {}, c.name)))) : h('div', { class: 'muted' }, 'No clubs found.'));
+      }
+      root.append(h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Club: ', h('b', {}, clubName)),
+        clubId !== state.userTeamId ? h('button', { id: 'wlfm-b-mine', onclick: () => { bk.clubId = null; bk.key = ''; render(); } }, 'My club') : null));
+      if (bk.asked !== career) {
+        bk.asked = career;
+        bookApi.seasons(career).then(list => { bk.seasons = list; render(); }, () => { bk.seasons = []; render(); });
+      }
+      const seasons = bk.seasons ?? [];
+      const season = seasons.includes(bk.season) ? bk.season : seasons[0];
+      if (seasons.length) {
+        root.append(h('div', { class: 'row', style: 'flex-wrap:wrap' }, seasons.map(y => h('button', { id: `wlfm-b-s-${y}`, type: 'button', class: `lvl${y === season ? ' sel' : ''}`, 'aria-pressed': String(y === season),
+          onclick: () => { bk.season = y; bk.key = ''; render(); } }, String(y)))));
+        const key = `${career}|${season}|${clubId}`;
+        if (bk.key !== key) {
+          bk.key = key; bk.rows = null;
+          bookApi.matches(career, season, clubId).then(rows => { if (bk.key === key) { bk.rows = rows; render(); } }, () => { if (bk.key === key) { bk.rows = []; render(); } });
+        }
+        if (!bk.rows) root.append(h('div', { class: 'muted' }, 'Reading the book...'));
+        else if (!bk.rows.length) root.append(h('div', { class: 'muted' }, `No results for ${clubName} in ${season}.`));
+        else root.append(h('ul', { id: 'wlfm-b-list' }, bk.rows.map(m => h('li', {},
+          h('span', {}, `${m.date.slice(5)}  `, m.home === clubId ? h('b', {}, m.homeName) : m.homeName, ` ${scoreText(m)} `, m.away === clubId ? h('b', {}, m.awayName) : m.awayName),
+          h('span', { class: 'muted' }, m.compName)))));
+      } else root.append(h('div', { class: 'muted' }, bk.seasons ? 'No results copied yet.' : 'Reading the book...'));
+      if (s && typeof s.__wlfModOrigSeasonTurnParts !== 'function') root.append(h('div', { class: 'muted' }, "The copy at the season change isn't available in this game version; results are still copied after each day."));
+      root.append(h('div', { class: 'muted' }, BOOK_NOTE));
+    }
+
     // Match day extras: buttons only (no native select), saved like the switches below.
     root.append(h('h3', {}, 'Match day extras'));
     if (s && !matchExtrasAvailable(s)) root.append(h('div', { class: 'muted' }, "Match day extras aren't available: the game's match setup has changed after an update. Everything else works."));
@@ -1308,7 +1698,8 @@ function mountPanel(config) {
     root.append(
       switchRow('preMatchBless', 'Bless my squad before each match', '(stats only, no renaming)', 'Your squad will be blessed before each match.', 'Pre-match bless is off.'),
       switchRow('logoPreview', 'Show club logos full size on mouse over', '', 'Club logos show full size when you point at them.', 'Logo preview is off.'),
-      switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'));
+      switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'),
+      switchRow('scorebook', 'Keep a scorebook of every result', "(in the mod's own storage; nothing in the game changes)", 'Every result is copied into the scorebook.', 'The scorebook is off: nothing more is copied.'));
     // Stay young: a switch and an age box. Switching it on (or changing the age while on) runs it once at once.
     const squadNow = () => {
       const st = store(); const block = squadStepBlock(st);
@@ -1369,6 +1760,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
   installSquadFirst(globalThis, BUILT_IN_CONFIG, storage);
   installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
   installMatchExtras(globalThis, BUILT_IN_CONFIG, storage);
+  installScorebook(globalThis, BUILT_IN_CONFIG, storage);
   const start = () => {
     mountPanel(BUILT_IN_CONFIG);
     // Say once in the game's log when the match day extras could not be put into this game version.

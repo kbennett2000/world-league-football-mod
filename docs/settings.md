@@ -21,6 +21,7 @@ the **panel in the game**, and the **settings file**.
 | Curse the team I'm playing, for that match only | off | The club you play plays that match with the curse's lowest stats. Its real players are not changed. | Panel or file |
 | How strong each step is | low 1.5, medium 2.5, high 4 (run up); low 0.8, medium 0.6, high 0.4 (weaken) | What each step multiplies team spirit by: `"runUpStrength"` (1 to 20) and `"weakenStrength"` (0.05 to 1). | File only |
 | Stay young (next version) | off, age 25 | Players at your club older than the age (18 to 40) are set back to it on match days. `"stayYoung"` and `"stayYoungAge"` in the file. | Panel or file |
+| Scorebook (next version) | on | Keeps the mod's own copy of every result so past seasons can be looked up in the panel. It only reads the career. `"scorebook"` in the file. | Panel or file |
 | Keep everyone happy (next version) | off | No player at your club stays unsettled, in a dispute or on a transfer request. `"keepHappy"` in the file. | Panel or file |
 | Include reputation | on | On: bless sets reputation to 100 and curse sets it to 0. Off: reputation is left as it is. | File only |
 | Ca-ching amount | €2,000,000,000 | What Ca-ching sets your club's money to. 2,000,000,000 is the most the game allows. | File only |
