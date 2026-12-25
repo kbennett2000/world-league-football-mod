@@ -160,7 +160,7 @@ async function shippedPreMatch(panelFile, patchedMain) {
     ${advance}if(!this.state||a<this.date)return;yield"day";this.date=a}static advanceCalendarTo(a,t=!1){const g=this.advanceCalendarToParts(a,t);for(;!g.next().done;);}
     ${settle}this.settled=1}
     static liveEdit(a){this.calls.push(a);if(this.throwOn&&(a.deed===this.throwOn||a.id===this.throwOn))throw new TypeError("Cannot set properties of undefined (setting 'values')");if(a.kind==="player.set"){const p=this.state.playersMap[this.state.userTeamId].find(x=>x.id===a.id);
-      for(const k of["rating","potential","weakFoot","reputation"])if(k in a)p[k]=a[k];p.formScore=a.form;
+      for(const k of["rating","potential","weakFoot","reputation","age"])if(k in a)p[k]=a[k];p.formScore=a.form;
       if(a.abilities)p.abilityProfile={...p.abilityProfile,values:{...p.abilityProfile.values,...a.abilities},components:{...p.abilityProfile.components,...a.components}}}
       if(a.kind==="club.squad"){let n=0;for(const p of this.state.playersMap[a.id]){
         if(a.deed==="heal"&&(p.injury||p.injuredWeeks)){delete p.injury;p.injuredWeeks=0;n++}if(a.deed==="bans"&&p.suspendedMatches){p.suspendedMatches=0;n++}
@@ -248,6 +248,29 @@ async function shippedPreMatch(panelFile, patchedMain) {
         'shipped: never during a pending match', day[0]);
       delete S.state.pendingMatch;
     } finally { console.info = info; console.warn = warn; }
+
+    // Stay young: the shipped hook runs the shipped panel's squad steps first, before heal; only players older than the age change.
+    const mem = new Map(), st = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
+    panel.saveSetting(st, 'stayYoung', true, panel.BUILT_IN_CONFIG);
+    panel.installSquadFirst(globalThis, panel.BUILT_IN_CONFIG, st);
+    const sy = [];
+    console.info = (...a) => sy.push(a.join(' '));
+    console.warn = (...a) => sy.push(a.join(' '));
+    try {
+      squad.forEach((p, i) => { p.age = 16 + i; });
+      S.match = { id: 'fy', played: false };
+      S.calls.length = 0;
+      S.prepareNextMatch();
+      const ageSets = S.calls.filter(c => c.kind === 'player.set' && 'age' in c);
+      check(panel.BUILT_IN_CONFIG.stayYoung === false && ageSets.length === 20 && S.calls.slice(0, 20).every(c => 'age' in c) && S.calls[20]?.deed === 'heal'
+        && squad.every((p, i) => p.age === Math.min(16 + i, 25)),
+        'shipped: Stay young (switched on) sets the 20 players older than 25 to 25 before heal; the younger keep their age; it is off by default');
+      check(sy.some(t => /^\[wlf-mod\] stay young: 20 set to 25: First10 Last10 \(26\), /.test(t)) && sy.some(t => /^\[wlf-mod\] pre-match \[setup\] fy: stay young 20, heal /.test(t)),
+        'shipped: one stay young line names who was changed, and the pre-match line counts them', sy.join(' | ').slice(0, 200));
+      S.calls.length = 0;
+      S.prepareNextMatch();
+      check(!S.calls.some(c => 'age' in c), 'shipped: the next match day sends no age (already at 25)');
+    } finally { console.info = info; console.warn = warn; delete globalThis.__wlfModSquadFirst; }
   } finally { delete globalThis.__wlfModPreMatch; }
 }
 
@@ -321,6 +344,7 @@ async function main() {
   check(idx.replace(`\n    ${P.PANEL_TAG}`, '') === idxOrig && idx.includes(P.PANEL_TAG), 'index.html differs only by the panel script tag');
   check(panel.includes(JSON.stringify(P.loadConfig(path.join(P.PROJECT, 'wlf-mod.config.json')))), 'wlf-mod.js carries the settings from wlf-mod.config.json');
   check(patchedMain.includes(P.HOOK_CODE) && P.HOOK_CODE.includes('__wlfModPreMatch') && panel.includes('installPreMatch(globalThis'), 'the shipped hook calls the pre-match bless and the shipped panel registers it');
+  check(P.HOOK_CODE.includes('__wlfModSquadFirst') && panel.includes('installSquadFirst(globalThis'), 'the shipped hook calls the squad steps (stay young) and the shipped panel registers them');
   await shippedPreMatch(path.join(chk, 'wlf-mod.mjs'), patchedMain);
   check(patchedMain.includes(P.AFTER_MATCH_CODE) && panel.includes('installAfterMatch(globalThis') && panel.includes('installLogoPreview({ doc: document'),
     'the shipped hook calls the after-match inbox step; the shipped panel registers it and puts the logo preview on the page');

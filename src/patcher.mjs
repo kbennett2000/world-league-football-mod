@@ -147,6 +147,8 @@ export const MARKER = '__wlfMod';
 // It is safe to run more than once ("nothing to change"), and never runs during a live or pending match, while the game is still
 // processing match results, while saving is blocked, or when the editor is blocked. Each step runs on its own: an error or a
 // refusal in one never stops the others. Screens are refreshed once at the end (notifyMuted, as the game does for bulk work).
+// Before heal, the panel's own squad steps run first (globalThis.__wlfModSquadFirst: stay young, and later keep everyone happy), so
+// anything they free up (morale held down by unhappiness) is filled by the morale step after them.
 // Each run writes one console line, "[wlf-mod] pre-match [<trigger>] <fixture>: heal ..., bans ..., energy ..., morale ..., bless ...",
 // which the game copies to its own log (any console line containing "[wlf"). A run with an error or a refusal is a warning.
 // The advance trigger says nothing on days without a match, so a long walk doesn't fill the log.
@@ -163,7 +165,9 @@ export const HOOK_CODE = 'static*prepareNextMatchParts(){const p=this.__wlfModPr
   + 'if(g==="advance"&&this.notifyMuted){L(m.id+": skipped, the game is still processing matches");return}'
   + 'if(this.saveBlocked){L(m.id+": skipped, saving is blocked",1);return}'
   + 'const B=this.liveEditStatus().block;if(B){L(m.id+": skipped, editor blocked ("+B+")",1);return}'
-  + 'const q=this.notifyMuted,o=[];let n=0,w=0;this.notifyMuted=!0;try{for(const k of["heal","bans","energy","morale"]){let x;'
+  + 'const q=this.notifyMuted,o=[];let n=0,w=0;this.notifyMuted=!0;try{'
+  + 'try{const b=globalThis.__wlfModSquadFirst;if(typeof b=="function"){const c=b(this,m);if(c){n+=c.changed|0;if(c.text)o.push(String(c.text));if(c.warn)w=1}}}catch(e){w=1;o.push("squad steps "+this.__wlfModErr(e))}'
+  + 'for(const k of["heal","bans","energy","morale"]){let x;'
   + 'try{const a=this.liveEdit({kind:"club.squad",id:s.userTeamId,deed:k}),c=String(a&&a.key||"no result");'
   + 'if(a&&a.success){n++;x="ok"}else if(c==="ledit.club.error.squad."+k)x="nothing to change";else{w=1;x="refused ("+c+")"}}catch(e){w=1;x=this.__wlfModErr(e)}o.push(k+" "+x)}'
   + 'try{const b=globalThis.__wlfModPreMatch;if(typeof b=="function"){const c=b(this,m)|0;n+=c;o.push("bless "+c+" changed")}else o.push("bless not loaded")}catch(e){w=1;o.push("bless "+this.__wlfModErr(e))}'
@@ -341,8 +345,9 @@ export function patchIndex(html) {
 export const LEVELS = ['off', 'low', 'medium', 'high'];
 export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
 export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
+export const STAY_YOUNG_AGES = [18, 40];
 export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false,
-  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN };
+  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25 };
 
 export function loadConfig(file) {
   let cfg;
@@ -351,7 +356,8 @@ export function loadConfig(file) {
   // Switches added in 1.1.0: a settings file from before then has no line for them, and they are on.
   for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = structuredClone(v);
   const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean',
-    runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object' };
+    runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object',
+    stayYoung: 'boolean', stayYoungAge: 'number' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {
@@ -364,6 +370,7 @@ export function loadConfig(file) {
   }
   if (!Number.isSafeInteger(cfg.cachingTarget) || cfg.cachingTarget < 1 || cfg.cachingTarget > 2e9) refuse('config: "cachingTarget" must be a whole number from 1 to 2000000000');
   if (!/^((ctrl|shift|alt)\+)+[a-z0-9]$/i.test(cfg.hotkey)) refuse('config: "hotkey" must look like Ctrl+Shift+M');
+  if (!Number.isInteger(cfg.stayYoungAge) || cfg.stayYoungAge < STAY_YOUNG_AGES[0] || cfg.stayYoungAge > STAY_YOUNG_AGES[1]) refuse(`config: "stayYoungAge" must be a whole number from ${STAY_YOUNG_AGES[0]} to ${STAY_YOUNG_AGES[1]}`);
   for (const k of ['runUpTheScore', 'weakenOpponent']) if (!LEVELS.includes(cfg[k])) refuse(`config: "${k}" must be one of ${LEVELS.join(', ')}`);
   for (const [k, lo, hi] of [['runUpStrength', 1, 20], ['weakenStrength', 0.05, 1]]) {
     const v = cfg[k];

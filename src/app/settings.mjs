@@ -22,6 +22,8 @@ const NOTES = {
   _curseOpponent: 'true: every player of the club you play plays that match with the curse\'s lowest stats (copies for the match; the real players are not changed or renamed). false: off.',
   _runUpStrength: 'How much Run up the score multiplies your team spirit at each strength (each from 1 to 20).',
   _weakenStrength: 'How much Weaken the team I\'m playing multiplies their team spirit at each strength (each from 0.05 to 1).',
+  _stayYoung: 'true: every first-team player at your club older than stayYoungAge is set back to that age, on match days and when you switch it on. false: off.',
+  _stayYoungAge: 'The age Stay young keeps your players at: a whole number 18-40.',
 };
 
 /** The defaults: the settings built into the panel's source. */
