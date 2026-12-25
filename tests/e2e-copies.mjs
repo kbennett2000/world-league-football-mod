@@ -162,6 +162,7 @@ async function shippedPreMatch(panelFile, patchedMain) {
     static liveEdit(a){this.calls.push(a);if(this.throwOn&&(a.deed===this.throwOn||a.id===this.throwOn))throw new TypeError("Cannot set properties of undefined (setting 'values')");if(a.kind==="player.set"){const p=this.state.playersMap[this.state.userTeamId].find(x=>x.id===a.id);
       for(const k of["rating","potential","weakFoot","reputation","age"])if(k in a)p[k]=a[k];p.formScore=a.form;
       if(a.abilities)p.abilityProfile={...p.abilityProfile,values:{...p.abilityProfile.values,...a.abilities},components:{...p.abilityProfile.components,...a.components}}}
+      if(a.kind==="player.settle"){const p=this.state.playersMap[this.state.userTeamId].find(x=>x.id===a.id);p.transferRequest=!1;delete p.requestReason;p.unsettled=!1;delete p.unsettledReason;delete p.promisedSale;delete p.story}
       if(a.kind==="club.squad"){let n=0;for(const p of this.state.playersMap[a.id]){
         if(a.deed==="heal"&&(p.injury||p.injuredWeeks)){delete p.injury;p.injuredWeeks=0;n++}if(a.deed==="bans"&&p.suspendedMatches){p.suspendedMatches=0;n++}
         if(a.deed==="energy"&&(p.energy??100)<100){p.energy=100;n++}if(a.deed==="morale"&&(p.morale??100)<100){p.morale=100;n++}}
@@ -270,6 +271,17 @@ async function shippedPreMatch(panelFile, patchedMain) {
       S.calls.length = 0;
       S.prepareNextMatch();
       check(!S.calls.some(c => 'age' in c), 'shipped: the next match day sends no age (already at 25)');
+      // Keep everyone happy: settled first (before stay young and heal), then the morale step takes them to 100.
+      panel.saveSetting(st, 'keepHappy', true, panel.BUILT_IN_CONFIG);
+      Object.assign(squad[1], { unsettled: true, unsettledReason: { key: 'request.why.CONTRACT' }, transferRequest: true, requestReason: { key: 'request.why.CONTRACT' }, morale: 47 });
+      Object.assign(squad[2], { transferRequest: true, requestReason: { key: 'request.why.PLAYTIME' }, morale: 49 });
+      S.calls.length = 0; sy.length = 0;
+      S.prepareNextMatch();
+      const order = S.calls.map(c => c.kind === 'club.squad' ? c.deed : c.kind);
+      check(order.slice(0, 3).join() === 'player.settle,player.settle,heal' && !squad[1].unsettled && !squad[1].transferRequest && !squad[2].transferRequest && squad[1].morale === 100 && squad[2].morale === 100,
+        'shipped: Keep everyone happy settles the unhappy players first with the game\'s own player.settle, then the morale step takes them to 100', order.slice(0, 7).join());
+      check(sy.some(t => t === '[wlf-mod] keep everyone happy: 2 settled: First1 Last1 (transfer request, unsettled), First2 Last2 (transfer request)') && sy.some(t => /pre-match \[setup\] fy: keep happy 2, stay young 0, heal /.test(t)),
+        'shipped: one keep everyone happy line names who was settled', sy.join(' | ').slice(0, 200));
     } finally { console.info = info; console.warn = warn; delete globalThis.__wlfModSquadFirst; }
   } finally { delete globalThis.__wlfModPreMatch; }
 }

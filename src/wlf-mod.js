@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -243,6 +243,41 @@ export function stayYoungPayloads(state, age) {
     .map(p => ({ kind: 'player.set', id: p.id, age }));
 }
 
+/**
+ * Keep everyone happy: what holds a player's morale down and stops contract talks (the game caps morale at 49 for a dispute or a
+ * transfer request, 59 when unsettled, and a player on a transfer request refuses to discuss a contract). Returns the reasons, or [].
+ */
+export function unhappyReasons(p) {
+  const why = [];
+  if (p?.story?.kind === 'dispute') why.push('dispute');
+  if (p?.transferRequest) why.push('transfer request');
+  if (p?.unsettled) why.push('unsettled');
+  return why;
+}
+
+/** The game's own editor action that ends all three (player.settle), for each unhappy first-team player of the user's club. */
+export function keepHappyPayloads(state) {
+  return (state?.playersMap?.[state?.userTeamId] ?? []).filter(p => p && typeof p.id === 'string' && unhappyReasons(p).length).map(p => ({ kind: 'player.settle', id: p.id }));
+}
+
+/** Keep everyone happy now: {changed, line, warn} (line is null when nobody was unhappy). Each player on his own. */
+export function runKeepHappy(store) {
+  const state = store?.state;
+  const byId = new Map((state?.playersMap?.[state?.userTeamId] ?? []).map(p => [p.id, p]));
+  const done = [], refused = [];
+  for (const payload of keepHappyPayloads(state)) {
+    const p = byId.get(payload.id), why = unhappyReasons(p).join(', ');
+    const result = safeEdit(store, payload);
+    if (result?.success) done.push(`${p?.name ?? payload.id} (${why})`);
+    else refused.push(`${p?.name ?? payload.id}: ${describeResult(result)}`);
+  }
+  if (!done.length && !refused.length) return { changed: 0, line: null };
+  const parts = [];
+  if (done.length) parts.push(`${done.length} settled: ${done.join(', ')}`);
+  if (refused.length) parts.push(`not changed: ${refused.join('; ')}`);
+  return { changed: done.length, line: `keep everyone happy: ${parts.join('; ')}`, warn: refused.length > 0 };
+}
+
 /** Why the squad steps can't run now (no career, editor blocked, a match live or pending), or null. */
 export function squadStepBlock(store) {
   const state = store?.state;
@@ -277,12 +312,21 @@ export function runStayYoung(store, age) {
  */
 export function runSquadFirst(store, match, config = BUILT_IN_CONFIG, storage = null, { log = console } = {}) {
   const settings = loadSettings(storage, config);
-  if (!settings.stayYoung) return null;
+  if (!settings.stayYoung && !settings.keepHappy) return null;
   if (match && (match.played || store?.state?.pendingMatch)) return null;
   const block = squadStepBlock(store);
   if (block) return { changed: 0, text: `squad steps skipped (${block})` };
   let changed = 0, warn = false;
   const text = [];
+  // Keep everyone happy first, so the match day's morale step after these can take morale to 100.
+  if (settings.keepHappy) {
+    try {
+      const r = runKeepHappy(store);
+      changed += r.changed;
+      text.push(`keep happy ${r.changed}`);
+      if (r.line) { (r.warn ? log.warn : log.info).call(log, `[wlf-mod] ${r.line}`); warn ||= !!r.warn; }
+    } catch (e) { warn = true; text.push(`keep happy error ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
   if (settings.stayYoung) {
     try {
       const r = runStayYoung(store, settings.stayYoungAge);
@@ -583,6 +627,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
   // Stay young is off unless the config or the panel turns it on.
   settings.stayYoung = config.stayYoung === true;
   settings.stayYoungAge = validStayYoungAge(config.stayYoungAge) ? config.stayYoungAge : 25;
+  settings.keepHappy = config.keepHappy === true;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -596,6 +641,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
       if (typeof saved?.curseOpponent === 'boolean') settings.curseOpponent = saved.curseOpponent;
       if (typeof saved?.stayYoung === 'boolean') settings.stayYoung = saved.stayYoung;
       if (validStayYoungAge(saved?.stayYoungAge)) settings.stayYoungAge = saved.stayYoungAge;
+      if (typeof saved?.keepHappy === 'boolean') settings.keepHappy = saved.keepHappy;
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -616,7 +662,7 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validStayYoungAge(n)) return { ok: false, error: `The age must be a whole number from ${STAY_YOUNG_AGES[0]} to ${STAY_YOUNG_AGES[1]}.` };
     clean = n;
-  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung') {
+  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung' || key === 'keepHappy') {
     if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
     clean = value;
   } else if (LEVEL_SETTINGS.includes(key)) {
@@ -1266,9 +1312,11 @@ function mountPanel(config) {
     // Stay young: a switch and an age box. Switching it on (or changing the age while on) runs it once at once.
     const squadNow = () => {
       const st = store(); const block = squadStepBlock(st);
-      if (block) { ui.lines = [`Stay young will run on your next match day. ${block}`]; return; }
+      if (block) { ui.lines = [`This will run on your next match day. ${block}`]; return; }
       const r = runSquadFirst(st, null, config, storage);
-      ui.lines = [r?.changed ? `Stay young: ${r.changed} player(s) set to ${names.stayYoungAge}.` : 'Stay young: nobody is older than ' + names.stayYoungAge + '.'];
+      ui.lines = [r?.text ? `Done now: ${r.text}.` : 'Nothing to change.'];
+      // After settling, fill morale with the game's own squad action, as the match day's morale step does.
+      if (names.keepHappy) { const m = safeEdit(st, { kind: 'club.squad', id: st.state.userTeamId, deed: 'morale' }); if (m?.success) ui.lines.push('Morale filled up.'); }
       try { st.notify?.(); } catch { /* the game redraws later */ }
     };
     root.append(
@@ -1286,7 +1334,16 @@ function mountPanel(config) {
           else ui.settingsMsg = r.error;
           render();
         } })),
-      h('div', { class: 'muted' }, 'Any first-team player at your club older than this age (18-40) is set back to it on match days; younger players are left alone.'));
+      h('div', { class: 'muted' }, 'Any first-team player at your club older than this age (18-40) is set back to it on match days; younger players are left alone.'),
+      h('label', { class: 'row', for: 'wlfm-s-keepHappy' },
+        h('input', { id: 'wlfm-s-keepHappy', type: 'checkbox', style: 'width:auto;flex:none', checked: names.keepHappy, onchange: e => {
+          const r = saveSetting(storage, 'keepHappy', !!e.target.checked, config);
+          if (r.ok) { names = r.settings; ui.settingsMsg = names.keepHappy ? 'No player at your club will stay unhappy.' : 'Keep everyone happy is off.'; if (names.keepHappy) squadNow(); }
+          else ui.settingsMsg = r.error;
+          render();
+        } }),
+        h('span', {}, 'Keep everyone happy')),
+      h('div', { class: 'muted' }, 'No player at your club stays unsettled, in a dispute or on a transfer request, so his morale can reach 100 and he will talk about a new contract.'));
     root.append(h('div', { class: 'row' }, h('button', { onclick: () => {
       names = resetSettings(storage, config); curseName = names.curseLastName; blessName = names.blessLastName; ui.settingsMsg = 'Back to the defaults from the settings file.'; render();
     } }, 'Reset to defaults'), h('span', { class: 'muted' }, ui.settingsMsg)));

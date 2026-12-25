@@ -90,6 +90,14 @@ player when a new season starts, so on your first match day after that, the mod 
 very unlikely to retire, and they don't lose ratings to old age. The game's log gets one `[wlf-mod] stay young` line naming who was
 changed.
 
+## Keep everyone happy (coming in the next version; off unless you turn it on)
+
+Not in the 1.1.0 download yet. When it's on, no player at your club stays unsettled, in a dispute or on a transfer request. The
+game holds such a player's morale at 49 or 59, and a player who wants to leave won't talk about a new contract. The mod ends it
+with the game's own **Settle** editor action, on match days before the morale step (so morale can reach 100) and once straight
+away when you switch it on. After that he will talk about a new contract again. If you put a player on the transfer list
+yourself, he stays listed. The game's log gets one `[wlf-mod] keep everyone happy` line naming who was settled.
+
 ## The mod panel (you choose)
 
 Open it in the game with **Ctrl+Shift+M**, or click the small **WLF mod** button in the bottom-left corner of the screen. From
