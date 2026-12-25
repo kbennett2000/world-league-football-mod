@@ -317,6 +317,24 @@ export const MAIN_CHECKS = [
   // Team injury (FINDINGS 11): the editor's injure action (its list and day limit are found by injuryInsert) and the injury names.
   ['player injure action', 'case"player.injure":', 'once'],
   ['injury names', '"health.kind.hamstring":', 'some'],
+  // Bulk edit teams (FINDINGS 14): the club editor's actions and the limits the panel checks a sheet against before sending them.
+  ['club identity action', 'case"club.identity":', 'once'],
+  ['club standing action', 'case"club.standing":', 'once'],
+  ['club facilities action', 'case"club.facilities":', 'once'],
+  ['club owner action', 'case"club.owner":', 'once'],
+  ['club rivals action', 'case"club.rivals":', 'once'],
+  ['club logo action', 'case"club.logo":', 'once'],
+  ['club logo removal', 'a.logo===null?', 'some'],
+  ['club text limits', 'clubName:[2,50],clubShortName:[2,4],stadiumName:[2,60],stadiumCapacity:[1e3,15e4],city:[0,60]', 'once'],
+  ['stadium capacity cap', 'VW=105e3', 'some'],
+  ['club standing limits', '(t.reputation,1,100)', 'some'],
+  ['club ultras limits', '(t.ultras,0,5)', 'some'],
+  ['fan passion limits', '=[15,99],', 'some'],
+  ['facility names', '["TRAINING","COACHING","MEDICAL","SCOUTING","ACADEMY"],', 'some'],
+  ['facility top level', '=5,Px={', 'some'],
+  ['at most 6 rivals', '=6,Xu=', 'some'],
+  ['logo size limit', '{dir:"logos",formats:["webp","png"],maxBytes:200*1024}', 'some'],
+  ['logo picture check', 'data:image\\/(png|webp);base64,[A-Za-z0-9+/]+={0,2}$/', 'some'],
 ];
 
 /** Checks every anchor in the main script. Returns a list of problems (empty when all good). */

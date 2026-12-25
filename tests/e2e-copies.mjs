@@ -318,6 +318,55 @@ async function shippedScorebook(panelFile, patchedMain) {
   } finally { console.info = info; console.warn = warn; delete globalThis.__wlfModScorebook; }
 }
 
+// Bulk edit teams: the limits the shipped panel checks a sheet against are the game's own (read from the real main script), the game's
+// logo check accepts what the panel makes, and the shipped panel applies a sheet through editor actions (a stub store shaped as the
+// game's) and undoes it.
+async function shippedBulk(panelFile, origMain) {
+  globalThis.__WLF_MOD_TEST__ = true;
+  const panel = await import(`${pathToFileURL(panelFile).href}?e2e-bulk`);
+  const L = panel.CLUB_LIMITS, lim = origMain.match(/clubName:\[(\d+),(\d+)\],clubShortName:\[(\d+),(\d+)\],stadiumName:\[(\d+),(\d+)\],stadiumCapacity:\[[^\]]+\],city:\[(\d+),(\d+)\]/);
+  const cap = Number(origMain.match(/\bVW=(\d+e\d+)/)?.[1]), logoMax = origMain.match(/\{dir:"logos",formats:\["webp","png"\],maxBytes:(\d+)\*1024\}/)?.[1];
+  const got = { name: [+lim?.[1], +lim?.[2]], shortName: [+lim?.[3], +lim?.[4]], stadiumName: [+lim?.[5], +lim?.[6]], city: [+lim?.[7], +lim?.[8]], capacity: cap,
+    reputation: /\(t\.reputation,1,100\)/.test(origMain), ultras: /\(t\.ultras,0,5\)/.test(origMain), passion: origMain.includes('=[15,99],'), facility: origMain.includes('=5,Px={'),
+    rivals: origMain.includes('=6,Xu='), logoBytes: Number(logoMax) * 1024 };
+  check(P.mainProblems(origMain).length === 0 && JSON.stringify([got.name, got.shortName, got.stadiumName, got.city]) === JSON.stringify([L.name, L.shortName, L.stadiumName, L.city])
+    && got.capacity === L.stadiumCapacity[1] && L.reputation.join() === '1,100' && got.reputation && L.ultras.join() === '0,5' && got.ultras && L.passion.join() === '15,99' && got.passion
+    && L.facility[1] === 5 && got.facility && L.rivals === 6 && got.rivals && got.logoBytes === panel.LOGO_LIMIT.bytes && panel.FACILITIES.every(f => origMain.includes(`"${f}"`)),
+  'bulk edit: the shipped panel checks a sheet against the game\'s own limits', JSON.stringify(got));
+  const src = origMain.match(/\/\^data:image\\\/\(png\|webp\);base64,\[A-Za-z0-9\+\/\]\+=\{0,2\}\$\//)?.[0];
+  const gameRe = src && new Function(`return ${src}`)();
+  const samples = ['data:image/png;base64,iVBORw0KGgo=', 'data:image/webp;base64,UklGRg==', 'data:image/jpeg;base64,/9j/4A==', 'data:image/png;base64,not base64!'];
+  check(!!gameRe && samples.every(x => gameRe.test(x) === panel.logoAccepted(x)), 'bulk edit: the game\'s logo check and the shipped panel agree on which pictures are accepted');
+  const team = (id, name) => ({ id, name, shortName: name.slice(0, 3).toUpperCase(), leagueId: 'nat_q', country: 'QLD', primaryColor: '#112233', secondaryColor: '#ffffff', stadiumName: `${name} Park`,
+    stadiumCapacity: 12000, reputation: 40, passion: 50, fanPassion: 50, ultras: 1, budget: 1e6, owner: { yearly: 0 }, facilities: { levels: { TRAINING: 2, COACHING: 2, MEDICAL: 2, SCOUTING: 2, ACADEMY: 2 } }, rivals: [] });
+  const state = { careerSeed: 9, calendarDate: '2030-09-01', teams: [team('q1', 'Quarry Town'), team('q2', 'Riverside Athletic'), team('q3', 'Elm Park')] };
+  const S = { state, notifyMuted: false, notices: 0, liveOn: false, liveScreenHeld: false, currentDate() { return this.state.calendarDate; }, notify() { if (!this.notifyMuted) this.notices++; },
+    liveEditStatus() { return { block: null }; },
+    liveEdit(a) {
+      const t = this.state.teams.find(x => x.id === a.id); if (!t) return { success: false, key: 'ledit.error.notFound' };
+      if (a.kind === 'club.identity') for (const k of ['name', 'shortName', 'stadiumName', 'stadiumCapacity']) { if (a[k] !== undefined) t[k] = a[k]; }
+      else if (a.kind === 'club.standing') { if (a.reputation !== undefined) t.reputation = a.reputation; }
+      else if (a.kind === 'club.logo') { if (a.logo === null) delete t.logo; else if (gameRe.test(a.logo)) t.logo = a.logo; else return { success: false, key: 'ledit.error.value' }; }
+      else return { success: false, key: 'ledit.club.error.nothing' };
+      (this.state.liveEdits ??= { count: 0 }).count++; this.notify(); return { success: true };
+    } };
+  const before = JSON.stringify(state.teams), rows = panel.parseCsv(panel.sheetText(state)), at = k => panel.BULK_COLUMNS.findIndex(([key]) => key === k);
+  rows[1][at('name')] = 'Quarry City'; rows[1][at('reputation')] = '70'; rows[2][at('name')] = 'X'.repeat(60); rows[3][at('logo')] = 'elm.png';
+  rows.push(['q_nobody', 'Nobody FC', ...rows[1].slice(2)]);
+  const logo = 'data:image/png;base64,iVBORw0KGgo=';
+  const plan = panel.bulkPlan(state, rows, new Map([['elm.png', { logo }]])), undo = panel.memoryUndoDb();
+  const lines = [], info = console.info; console.info = (...a) => lines.push(a.join(' '));
+  try {
+    const r = await panel.applyBulk(S, plan, undo);
+    check(r.ok && state.teams[0].name === 'Quarry City' && state.teams[0].reputation === 70 && state.teams[1].name === 'Riverside Athletic' && state.teams[2].logo === logo && S.notices === 1
+      && plan.problems.length === 2 && plan.problems.some(p => /name too long/.test(p)) && plan.problems.some(p => /q_nobody.*unknown club/.test(p)),
+    'shipped: a sheet is applied through editor actions (screens refreshed once); the too-long name and the unknown club are skipped and listed', plan.problems.join(' / '));
+    const u = await panel.undoBulk(S, undo);
+    check(u.ok !== false && JSON.stringify(state.teams) === before && lines.length === 2 && /^\[wlf-mod\] bulk edit: 2 clubs changed, 2 rows skipped$/.test(lines[0]) && /^\[wlf-mod\] bulk edit undone: 2 clubs put back$/.test(lines[1]),
+      'shipped: undo puts the clubs back exactly as they were; one log line each', lines.join(' | '));
+  } finally { console.info = info; }
+}
+
 async function main() {
   if (!GAME || !fs.existsSync(P.paths(GAME).asar)) { console.log(`SKIPPED: needs the real game (WLF_MOD_GAME_DIR, or gameDir in local.json); not found: ${GAME || '(not set)'}`); return; }
   fs.rmSync(ROOT, { recursive: true, force: true });
@@ -385,6 +434,8 @@ async function main() {
     && P.ADVANCE_CODE.includes('__wlfModScorebook') && P.SETTLE_CODE.includes('__wlfModScorebook') && panel.includes('installScorebook(globalThis'),
   '(2) scorebook: the season change wrapper and the competition names are in the game, load and advance tell the book, and the shipped panel registers it', bookLine);
   await shippedScorebook(path.join(chk, 'wlf-mod.mjs'), patchedMain);
+  check(panel.includes('Bulk edit teams') && panel.includes('wlfm-bulk-save') && panel.includes('wlfm-bulk-load') && panel.includes('wlfm-bulk-undo'), 'the shipped panel has the Bulk edit teams section with its three buttons');
+  await shippedBulk(path.join(chk, 'wlf-mod.mjs'), origMain);
   check(P.matchExtrasProblem(origMain) === null && patchedMain.includes(P.ENGINE_CODE) && patchedMain.includes(P.SETUP_CODE)
     && panel.includes('installMatchExtras(globalThis') && P.ENGINE_CODE.includes('__wlfModMatchExtras'),
   '(2) match day extras: both hooks are in the game (match setup and instant result) and the shipped panel registers __wlfModMatchExtras');

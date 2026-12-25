@@ -299,6 +299,26 @@ try {
   await mouse(pAt[0], pAt[1], 'mouseReleased', { button: 'left', clickCount: 1 }); await sleep(30);
   check(await js(`[...document.querySelectorAll('#wlfm b')].some(b => b.textContent === 'Fit Three')`), 'a click held across a refresh still selects the player (the refresh waits while the mouse button is down)');
   check(await popups() === 0, 'still no pop-up control in the panel with every section open');
+  // Bulk edit teams: a logo of any size made into one the game accepts by the browser's canvas, as the game's own editor does it
+  // (a big PNG with a transparent edge keeps its transparency; a JPEG has none to keep).
+  const shrink = await js(`(async () => {
+    const M = await import('/wlf-mod.js');
+    const c = document.createElement('canvas'); c.width = c.height = 1200; const g = c.getContext('2d'); const img = g.createImageData(1200, 1200);
+    for (let i = 0; i < img.data.length; i += 4) { const p = i / 4, x = p % 1200, y = (p / 1200) | 0; img.data[i] = Math.random() * 255; img.data[i + 1] = Math.random() * 255; img.data[i + 2] = Math.random() * 255; img.data[i + 3] = Math.hypot(x - 600, y - 600) < 560 ? 255 : 0; }
+    g.putImageData(img, 0, 0);
+    const bytes = async (mime, q) => new Uint8Array(await (await new Promise(r => c.toBlob(r, mime, q))).arrayBuffer());
+    const out = {};
+    for (const [k, b] of [['png', await bytes('image/png')], ['jpeg', await bytes('image/jpeg', 0.95)]]) {
+      const p = await M.prepareLogo(b);
+      const im = await createImageBitmap(await (await fetch(p.logo)).blob());
+      const d = document.createElement('canvas'); d.width = im.width; d.height = im.height; const dg = d.getContext('2d'); dg.drawImage(im, 0, 0);
+      out[k] = { inBytes: b.length, accepted: M.logoAccepted(p.logo), type: p.logo.slice(5, p.logo.indexOf(';')), chars: p.logo.length, w: im.width, h: im.height,
+        corner: dg.getImageData(2, 2, 1, 1).data[3], centre: dg.getImageData(im.width / 2, im.height / 2, 1, 1).data[3] };
+    }
+    return out; })()`);
+  check(shrink.png.inBytes > 200 * 1024 && shrink.png.accepted && shrink.png.type === 'image/webp' && shrink.png.w === 512 && shrink.png.h === 512 && shrink.png.corner === 0 && shrink.png.centre === 255,
+    'bulk edit: a big PNG logo is made 512x512 WebP under 200 KB, keeping its transparent edge', JSON.stringify(shrink.png));
+  check(shrink.jpeg.accepted && shrink.jpeg.type === 'image/webp' && shrink.jpeg.w === 512 && shrink.jpeg.corner === 255, 'bulk edit: a JPEG logo becomes a WebP the game accepts', JSON.stringify(shrink.jpeg));
 } catch (e) {
   check(false, 'browser run', e.stack || e.message);
 } finally {

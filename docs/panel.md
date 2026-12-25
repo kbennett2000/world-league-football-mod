@@ -120,6 +120,12 @@ date, the home club, the score (with "aet" or "pens" when there were any) and th
 only goes back as far as what the career still held on the day you first used it. To stop it copying, untick **Keep a scorebook
 of every result** under **Settings**.
 
+## Bulk edit teams (coming in the next version)
+
+Not in the 1.1.0 download yet. **Save sheet** saves a spreadsheet of the clubs in a league, a country or the whole world;
+**Load edited sheet** reads it back (with logo pictures in a ZIP) and, after one summary and one confirmation, changes those
+clubs; **Undo last bulk edit** puts them back. Step by step: [Bulk edit teams](bulk-edit.md).
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three

@@ -59,6 +59,7 @@ launch option uses. The new full-size logos and inbox marking start on; the matc
 7. [Removing the mod](docs/remove.md)
 8. [Your saves and safety](docs/saves-and-safety.md)
 9. [FAQ and troubleshooting](docs/faq.md)
+10. [Bulk edit teams](docs/bulk-edit.md): rename clubs and change their details and logos from a spreadsheet (coming in the next version)
 
 **Before you start:** the game marks a career as "edited" the first time the mod changes it, and edited careers earn no
 achievements. Read [Your saves and safety](docs/saves-and-safety.md) first.

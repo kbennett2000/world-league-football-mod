@@ -749,3 +749,41 @@ change also plays every remaining local match and the overdue cup rounds, one en
 
 **Size.** One season of a full world (about 63,000 to 66,000 matches, 4,393 clubs) is about 1.3 MB (21 bytes a match) in the book (club and competition names
 included), too much for the browser's small localStorage, so the book has its own IndexedDB database, `wlf-mod-scorebook`.
+
+## 14. Bulk edit teams: the club editor's actions, its limits, and how the game opens files (added for the next version)
+
+**The actions.** The world editor changes a club through `liveEdit` actions, all in the main script, and the mod sends the same
+ones:
+
+| Action | Fields | Limits (game's own checks) |
+| --- | --- | --- |
+| `club.identity` | `name`, `shortName`, `primaryColor`, `secondaryColor`, `city`, `stadiumName`, `stadiumCapacity` | name 2–50; short name 2–4, no spaces, needs a letter (the badge letters); colours `#RRGGBB`; city 0–60 (empty removes it); stadium 2–60 (when a naming deal runs it writes `stadiumNameDeal.before`); capacity 1,000–105,000 (`VW=105e3`; the editor's text limit says 150,000 but the action caps it), refused during building work |
+| `club.standing` | `reputation`, `passion`, `ultras` (also `fanMood`, `boardTarget`, `boardConfidence`, not used) | reputation 1–100; passion 15–99 (writes `passion` and `fanPassion`); ultras 0–5 |
+| `club.cash` | `mode` add/take/set, `amount` | up to 2e9 |
+| `club.owner` | `yearly` | 0–2e9 |
+| `club.facilities` | `levels` for TRAINING, COACHING, MEDICAL, SCOUTING, ACADEMY | 1–5, stored at `team.facilities.levels` |
+| `club.rivals` | `rivals` (ids) | at most 6; always writes an array (the game reads `rivals??[]`) |
+| `club.logo` | `logo`, a data URL, or `null` to remove it | `/^data:image\/(png|webp);base64,…$/`, at most 200 KB (`maxBytes:200*1024`); stored as `team.logo` |
+
+Each successful action marks the career edited (`state.liveEdits`) and refreshes the screens. `liveEditStatus` blocks every action
+while a match is pending; the mod also refuses during a live match. An action that changes nothing answers
+`ledit.club.error.nothing`, which the mod counts as done. The patcher checks every action and limit above (`MAIN_CHECKS`), and the
+copies test checks that the panel's `CLUB_LIMITS` equal the numbers in the game.
+
+**Names after a rename.** The game stores some names as text, and those keep the old name: `seasonHistory` entries, inbox and feed
+message parameters, players' `careerHistory[].teamName`, offers, and the save slot's summary. Fixtures, rivals, honours and
+trophies are stored by id and follow the club.
+
+**How the game opens and saves files.** The desktop build's preload script exposes `window.wlfFiles`: `keep(name, bytes)` opens
+the native Save window (starting in Documents), and `pick(extensions)` opens the native Open window for **one** file and returns
+`{ name, bytes }`. The game's own crest button uses `wlfMods.pickPicture` (one picture). Since only one file can be picked, the
+mod loads either the `.csv` alone or a ZIP with the sheet and its pictures (read with `DecompressionStream('deflate-raw')`). The
+panel can't use a file input instead: it has no pop-up controls (see `tests/panel-controls.test.mjs`).
+
+**Logos.** The editor shrinks a crest on a canvas: 512 × 512, fitted, as WebP at quality 0.9, 0.82, 0.72, 0.6 and 0.48, then at
+smaller sizes, until it fits in 200 KB, keeping transparency. The mod does the same. A PNG or WebP that's already small enough
+goes in unchanged.
+
+**Undo.** Before anything changes, the mod saves the previous values of the fields it is about to change to its own IndexedDB
+database, `wlf-mod-bulk-edit` (one record, tied to the career). Undo sends them back through the same actions. A club that had no
+rivals list gets an empty one, which the game treats the same.
