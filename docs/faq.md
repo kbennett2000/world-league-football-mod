@@ -5,7 +5,9 @@
 - [The game won't start](#the-game-wont-start)
 - [The mod didn't come back after a game update](#the-mod-didnt-come-back-after-a-game-update)
 - [I got a "mod not applied" notification](#i-got-a-mod-not-applied-notification)
+- [What's new in 1.1.0?](#whats-new-in-110)
 - [How do I update the mod when a new version comes out?](#how-do-i-update-the-mod-when-a-new-version-comes-out)
+- [Why does my team suddenly win 30-0?](#why-does-my-team-suddenly-win-30-0)
 - [Windows says "Windows protected your PC", or my antivirus complains](#windows-says-windows-protected-your-pc-or-my-antivirus-complains)
 - [The panel won't open](#the-panel-wont-open)
 - [Nothing happens when I double-click the program (Linux)](#nothing-happens-when-i-double-click-the-program-linux)
@@ -58,6 +60,18 @@ The game started with the mod it already had, and nothing was changed. The reaso
 backup of the game's original files is damaged"**, use **Verify integrity of game files** (see above), then run the program
 and choose **Install the mod** again.
 
+### What's new in 1.1.0?
+
+- **Full-size club logos**: point at any club's logo and it shows full size beside the mouse. On unless you turn it off.
+- **Inbox marked read after each match**: so **Continue** works straight away. Messages that need your decision stay unread. On
+  unless you turn it off.
+- **Team injure**: in the panel, give every first-team player of a club the injury and time out you choose, as the game's editor
+  does for one player. See [Using the in-game panel](panel.md#injure-a-whole-club).
+- **Match day extras**: run up the score, weaken the team you're playing, or curse it for that one match. **They're off until you
+  switch them on** in the panel. See [Using the in-game panel](panel.md#match-day-extras).
+- **Updating over an older version**: the program now sees an older mod in the game (1.0.0 too) and updates it. You don't remove
+  the old one first.
+
 ### How do I update the mod when a new version comes out?
 
 1. Download the new zip from the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest)
@@ -70,6 +84,16 @@ and choose **Install the mod** again.
 **Check status** shows which version is in the game, and whether the program you're running has a newer one. An older program
 never replaces a newer mod: it says so and changes nothing. More in [After game updates](game-updates.md#updating-the-mod-itself-when-a-new-version-comes-out).
 
+Coming from 1.0.0 works the same way: the program asks "Update the mod in the game from version 1.0.0 (or earlier) to version
+1.1.0?". Your settings file from 1.0.0 is kept. It has no lines for the new settings, which is fine: the full-size logos and the
+inbox marking start on, and the match day extras start off.
+
+### Why does my team suddenly win 30-0?
+
+One or more **match day extras** are switched on. Open the panel (**Ctrl+Shift+M**), go to **Match day extras**, and click
+**Off** on each row you don't want. They change only your own matches, from the next one, and they never change any player in
+your career. See [Using the in-game panel](panel.md#match-day-extras).
+
 ### Windows says "Windows protected your PC", or my antivirus complains
 
 The mod's program isn't signed with a paid code-signing certificate, so Windows SmartScreen doesn't know it yet. Click
@@ -79,8 +103,9 @@ Some antivirus programs are wary of any program that changes another program's f
 yours blocks the mod, you can allow **wlf-mod.exe** in your antivirus, or not use the mod.
 
 To check that your download is the real one, compare it with the **SHA256SUMS.txt** file on the Releases page. On Windows, open
-PowerShell in your Downloads folder and run `Get-FileHash wlf-mod-1.0.0-windows-x64.zip`. On Linux, run
-`sha256sum wlf-mod-1.0.0-linux-x64.zip`. The long code it shows must be the same as the one in SHA256SUMS.txt.
+PowerShell in your Downloads folder and run `Get-FileHash wlf-mod-1.1.0-windows-x64.zip`. On Linux, run
+`sha256sum wlf-mod-1.1.0-linux-x64.zip`. The long code it shows must be the same as the one in SHA256SUMS.txt (Windows shows it
+in capital letters; that doesn't matter).
 
 ### The panel won't open
 

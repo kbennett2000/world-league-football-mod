@@ -4,10 +4,14 @@
 
 For Windows 10 and Windows 11. You don't need to install anything else.
 
+**Already have version 1.0.0?** You don't need to remove it. Do steps 1 to 4 with the new download, then click **Install the
+mod**. It asks "Update the mod in the game from version 1.0.0 (or earlier) to version 1.1.0?". Click **OK** and wait about a
+minute. Your settings, careers and launch option line stay as they are, so you can skip step 6.
+
 ## 1. Download
 
 1. Go to the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest).
-2. Under **Assets**, click **wlf-mod-1.0.0-windows-x64.zip** (the version number may be higher). It saves to your Downloads
+2. Under **Assets**, click **wlf-mod-1.1.0-windows-x64.zip** (the version number may be higher). It saves to your Downloads
    folder.
 
 ## 2. Unzip

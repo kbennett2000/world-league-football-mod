@@ -37,15 +37,18 @@ Open the panel (**Ctrl+Shift+M**) and scroll to **Settings** at the bottom.
 - To turn the full-size logos on or off: tick or untick **Show club logos full size on mouse over**. This works straight away,
   even while you're pointing at a logo.
 - To turn the inbox marking on or off: tick or untick **Mark my inbox read after each match**.
+- To switch the match day extras on or off: under **Match day extras**, click **Off**, **Low**, **Medium** or **High** for
+  **Run up the score** and **Weaken the team I'm playing**, and **Off** or **On** for the curse. They start off, and work from your
+  next match.
 - **Reset to defaults** throws away what you changed in the panel and goes back to the values in the settings file.
 
 Changes in the panel work straight away and are remembered when you restart the game. **Once you change any setting in the
-panel, the panel's seven settings win over the settings file**, even ones you didn't touch. To make the settings file count again,
+panel, the panel's ten settings win over the settings file**, even ones you didn't touch. To make the settings file count again,
 click **Reset to defaults**.
 
 ## Changing settings in the settings file
 
-The settings file holds all ten settings, each with a short note above it explaining what it does.
+The settings file holds all fifteen settings, each with a short note above it explaining what it does.
 
 1. Close the game.
 2. Run the mod program and choose **Open settings**. The file opens in your text editor (Notepad on Windows).
@@ -63,8 +66,18 @@ The settings file holds all ten settings, each with a short note above it explai
    ```
 
    The full-size logos are `"logoPreview"` and the inbox marking is `"inboxAfterMatch"`, turned off the same way.
-   If your settings file was made by an older version of the mod, these two lines aren't in it yet. That's fine: both start
-   as on. Add a line yourself only if you want one off.
+
+   The match day extras are `"runUpTheScore"` and `"weakenOpponent"` (`"off"`, `"low"`, `"medium"` or `"high"`, with the quote
+   marks) and `"curseOpponent"` (`true` or `false`). To make the steps stronger or gentler, change the numbers in
+   `"runUpStrength"` and `"weakenStrength"`, for example:
+
+   ```
+   "runUpStrength": { "low": 1.5, "medium": 2.5, "high": 4 },
+   ```
+
+   If your settings file was made by an older version of the mod (1.0.0 for example), some of these lines aren't in it yet.
+   That's fine: the logos and the inbox marking start on, the match day extras start off, and the strengths are the ones in the
+   table above. Add a line yourself only if you want something different.
 
 4. Save the file and close the editor.
 5. Put the new settings into the game:

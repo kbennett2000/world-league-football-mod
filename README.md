@@ -14,8 +14,15 @@ top up the club's bank account whenever you like.
 - **Bless and curse**: send any player's ratings to the maximum or the minimum, and give them a new last name.
 - **Team bless and team curse**: the same for a whole club at once.
 - **Team injure**: injure a whole club at once, with the injury and the time out you choose, just like the game's editor does for one player.
+- **Match day extras** (off until you switch them on in the panel): run up the score, weaken the team you're playing, or curse
+  it for that one match. The other club's real players are never changed.
 - **Ca-ching**: your club's money goes to €2,000,000,000.
 - **Survives game updates**: once set up, the mod puts itself back each time the game updates.
+- **Updates itself from an older version**: run a newer download and choose **Install the mod**, and it replaces the older mod
+  in the game. You don't remove the old one first.
+
+**New in 1.1.0:** full-size club logos, the inbox marked read after each match, Team injure, the three match day extras, and
+updating straight over an older version. Coming from 1.0.0? See [Updating from 1.0.0](#updating-from-100).
 
 For Windows 10 and 11, Linux, and the Steam Deck. You don't need to install anything else.
 
@@ -29,6 +36,17 @@ For Windows 10 and 11, Linux, and the Steam Deck. You don't need to install anyt
    Then play, and press **Ctrl+Shift+M** in the game to open the mod panel.
 
 Step by step, with every click: [Windows](docs/install-windows.md) · [Linux and Steam Deck](docs/install-linux.md)
+
+## Updating from 1.0.0
+
+1. Download the 1.1.0 zip from the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest)
+   and unzip it.
+2. Close the game.
+3. Run the new program and choose **Install the mod**. It asks whether to update the mod in the game to version 1.1.0; say yes.
+   It takes about a minute.
+
+Your settings, your careers and the Steam launch option line stay as they are, and the same click updates the program the
+launch option uses. The new full-size logos and inbox marking start on; the match day extras start off.
 
 ## Guide
 
