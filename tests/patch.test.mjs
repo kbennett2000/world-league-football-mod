@@ -579,3 +579,60 @@ test('config: match day extras off by default; strengths checked; an older setti
     assert.equal(P.loadConfig(f).runUpStrength.high, 10);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Scorebook (FINDINGS 13): the season change wrapper, the game's competition names, and the load and advance calls.
+const BOOK_STUB = STUB.replace('static peekPreWalkStop(){', 'static*seasonTurnParts(){if(!this.state)return!1;const a=yield"end";this.sent=a;this.state.fixtures=[];yield"new";if(this.turnThrows)throw new Error("turn failed");this.state.seasonYear++;return!0}'
+  + 'static peekState(){return this.state}static peekPreWalkStop(){')
+  .replace('function inj(e,a,t){', 'function xl(e,a=S.peekState()?.leagues,t){const o=a?.find(d=>d.id===e);if(o)return Cc(o,t);if(e.startsWith("youth:"))return"Youth";return e.toUpperCase()}function Cc(o){return o.name}function inj(e,a,t){');
+const loadBook = () => { delete globalThis.__wlfModCompName; delete globalThis.__wlfModScorebook; return new Function(`return ${P.patchMain(BOOK_STUB)}`)(); };
+
+test('scorebook: the season change tells the book at every step (with the ending season) and once at the end; it passes values, throws and early ends through', () => {
+  const S = loadBook(), seen = [];
+  globalThis.__wlfModScorebook = (s, phase, year) => seen.push(`${phase}:${year}:${s.state.fixtures.length}`);
+  S.state = { seasonYear: 2030, fixtures: [1, 2], leagues: [{ id: 'nat_x', name: 'X League' }] };
+  const g = S.seasonTurnParts();
+  assert.equal(g.next().value, 'end');
+  assert.equal(g.next('hello').value, 'new');
+  assert.equal(S.sent, 'hello');
+  const end = g.next();
+  assert.deepEqual([end.done, end.value, S.state.seasonYear], [true, true, 2031]);
+  assert.deepEqual(seen, ['turn:2030:2', 'turn:2030:2', 'turn:2030:0', 'turned:2030:0']);
+  assert.equal(globalThis.__wlfModCompName('nat_x'), 'X League');
+  assert.equal(globalThis.__wlfModCompName('cup_y'), 'CUP_Y');
+  // A throw inside the game's season change still reaches the caller; a caller that stops early closes the game's generator.
+  S.turnThrows = true; S.state.fixtures = [1];
+  const t = S.seasonTurnParts(); t.next(); t.next();
+  assert.throws(() => t.next(), /turn failed/);
+  S.turnThrows = false;
+  const r = S.seasonTurnParts(); r.next();
+  assert.deepEqual(r.return('stop'), { value: 'stop', done: true });
+  // A book that throws never stops the season change.
+  globalThis.__wlfModScorebook = () => { throw new Error('book broke'); };
+  const warn = console.warn; const lines = []; console.warn = x => lines.push(String(x));
+  try { const q = S.seasonTurnParts(); let x = q.next(); while (!x.done) x = q.next(); assert.equal(x.value, true); } finally { console.warn = warn; }
+  assert.ok(lines.length && lines.every(l => l.includes('[wlf-mod] scorebook: error')));
+});
+
+test('scorebook: told after every outermost calendar advance and after a career is loaded', async () => {
+  const S = loadBook(), seen = [];
+  globalThis.__wlfModScorebook = (s, phase) => seen.push(phase);
+  S.state = { userTeamId: 'me', seasonYear: 2030, fixtures: [] };
+  S.inner = '2030-03-29';
+  S.advanceCalendarTo('2030-03-28');
+  assert.deepEqual(seen, ['advance']);
+  await S.settleGuarded();
+  assert.deepEqual(seen, ['advance', 'load']);
+  globalThis.__wlfModScorebook = () => { throw new Error('x'); };
+  S.advanceCalendarTo('2030-04-02'); await S.settleGuarded(); // never in the game's way
+  assert.equal(S.settled, 2);
+});
+
+test('scorebook pieces are optional: without the season change or the competition names both are left out and the rest goes in', () => {
+  for (const src of [STUB, BOOK_STUB.replace('static*seasonTurnParts(){', 'static*seasonTurnParts2(){'), BOOK_STUB.replace('function xl(e,a=S.peekState()', 'function xl(e,a=S.peekState2()')]) {
+    const out = P.patchMain(src);
+    assert.ok(!out.includes('__wlfModOrigSeasonTurnParts') && !out.includes('__wlfModCompName='));
+    assert.ok(out.includes('__wlfModOrigSettleGuarded'));
+    assert.match(P.scorebookInsert(src).problem, /scorebook season change copy left out/);
+  }
+  assert.equal(P.scorebookInsert(BOOK_STUB).problem, undefined);
+});

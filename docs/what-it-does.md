@@ -98,6 +98,15 @@ with the game's own **Settle** editor action, on match days before the morale st
 away when you switch it on. After that he will talk about a new contract again. If you put a player on the transfer list
 yourself, he stays listed. The game's log gets one `[wlf-mod] keep everyone happy` line naming who was settled.
 
+## Scorebook (coming in the next version; on unless you turn it off)
+
+Not in the 1.1.0 download yet. The game keeps every club's results for the current season only, and when the season changes it
+keeps just your own club's. The mod keeps its own copy of every final score: date, competition, home and away club, the score,
+and extra time or penalties if there were any. It copies them when you load a career, a moment after each day, and at the season
+change. It only reads the career, so the career is never marked as edited, and the copy is kept in the mod's own storage, never in
+your save. One season of a full world is about 1.3 MB. If you load an earlier save, the book follows that save and drops matches
+that hadn't happened in it. It only goes back as far as what the career still held on the day you first used it.
+
 ## The mod panel (you choose)
 
 Open it in the game with **Ctrl+Shift+M**, or click the small **WLF mod** button in the bottom-left corner of the screen. From

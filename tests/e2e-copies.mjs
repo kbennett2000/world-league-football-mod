@@ -286,6 +286,38 @@ async function shippedPreMatch(panelFile, patchedMain) {
   } finally { delete globalThis.__wlfModPreMatch; }
 }
 
+// Scorebook: the shipped season change wrapper (cut from the patched main script) around a season change shaped as the game's,
+// with the shipped panel's book (its database replaced by the in-memory one): last season's scores outlive the new match list.
+async function shippedScorebook(panelFile, patchedMain) {
+  globalThis.__WLF_MOD_TEST__ = true;
+  const panel = await import(`${pathToFileURL(panelFile).href}?e2e-book`);
+  check(panel.BUILT_IN_CONFIG.scorebook === true && panel.loadSettings(null, panel.BUILT_IN_CONFIG).scorebook === true, 'the scorebook is on by default in the shipped panel');
+  const at = patchedMain.indexOf(P.SEASON_CODE);
+  check(at >= 0, 'shipped season change wrapper found in the patched main script');
+  const S = new Function(`return (class S{static state=null;static currentDate(){return this.state.calendarDate}
+    ${patchedMain.slice(at, at + P.SEASON_CODE.length)}if(!this.state)return!1;yield;const old=this.state.fixtures;yield;this.state.fixtures=[{id:"2031_a",leagueId:"nat_a",date:"2031-08-09",homeTeamId:"me",awayTeamId:"b",played:!1}];
+      this.state.seasonHistory.unshift({seasonYear:2030,nationalChampions:[{leagueId:"nat_a",championId:"me"}]});yield;this.state.seasonYear++;return old.length}})`)();
+  const db = panel.memoryBookDb(), target = {};
+  const get = panel.installScorebook(target, panel.BUILT_IN_CONFIG, null, db);
+  globalThis.__wlfModScorebook = target.__wlfModScorebook;
+  const lines = []; const info = console.info, warn = console.warn;
+  console.info = (...a) => lines.push(a.join(' ')); console.warn = (...a) => lines.push(a.join(' '));
+  try {
+    const f = (id, d, h, a, hs, as) => ({ id, leagueId: 'nat_a', date: d, homeTeamId: h, awayTeamId: a, played: true, homeScore: hs, awayScore: as });
+    S.state = { careerSeed: 5, seasonYear: 2030, calendarDate: '2031-06-01', teams: [{ id: 'me', name: 'Harbour Town' }, { id: 'b', name: 'Millbrook' }, { id: 'c', name: 'Oak Vale' }],
+      fixtures: [f('2030_1', '2030-08-10', 'me', 'b', 2, 1), f('2030_2', '2030-08-10', 'c', 'b', 0, 3), f('2030_3', '2031-05-20', 'b', 'me', 1, 1)], seasonHistory: [] };
+    target.__wlfModScorebook(S, 'load');
+    await get().idle();
+    S.state.fixtures.push(f('2030_4', '2031-05-30', 'c', 'me', 0, 2));
+    const g = S.seasonTurnParts(); let r = g.next(); while (!r.done) r = g.next();
+    await get().idle();
+    const mine = (await get().matches('5', 2030, 'me')).map(m => `${m.homeName} ${panel.scoreText(m)} ${m.awayName}`), theirs = (await get().matches('5', 2030, 'c')).length;
+    check(r.value === 4 && S.state.seasonYear === 2031 && mine.join('; ') === 'Harbour Town 2-1 Millbrook; Millbrook 1-1 Harbour Town; Oak Vale 0-2 Harbour Town' && theirs === 2,
+      'shipped: after the season change last season\'s scores are in the book, for his club and another club, including the match played on its last day', mine.join('; '));
+    check(lines.some(l => /^\[wlf-mod\] scorebook: season 2030 kept: 1 match days copied at the season change$/.test(l)) && !lines.some(l => /error/.test(l)), 'shipped: one scorebook line for the season change', lines.join(' | '));
+  } finally { console.info = info; console.warn = warn; delete globalThis.__wlfModScorebook; }
+}
+
 async function main() {
   if (!GAME || !fs.existsSync(P.paths(GAME).asar)) { console.log(`SKIPPED: needs the real game (WLF_MOD_GAME_DIR, or gameDir in local.json); not found: ${GAME || '(not set)'}`); return; }
   fs.rmSync(ROOT, { recursive: true, force: true });
@@ -342,13 +374,17 @@ async function main() {
     check(s.status === 0, `(2) syntax check: ${f === 'main.mjs' ? `patched ${mainName}` : f === 'original-main.mjs' ? `original ${mainName} (control)` : 'wlf-mod.js'}`, s.stderr.trim());
   }
   const patchedMain = fs.readFileSync(path.join(chk, 'main.mjs'), 'utf8'), origMain = fs.readFileSync(path.join(chk, 'original-main.mjs'), 'utf8');
-  const injuryLine = P.injuryInsert(origMain).code;
+  const injuryLine = P.injuryInsert(origMain).code, bookLine = P.scorebookInsert(origMain).code;
   const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
-  let undone = patchedMain.replace(P.STORE_CODE, '').replace(injuryLine, '');
-  const wrapped = [...P.REPLACEMENTS, ...P.MATCH_REPLACEMENTS];
+  let undone = patchedMain.replace(P.STORE_CODE, '').replace(injuryLine, '').replace(bookLine, '');
+  const wrapped = [...P.REPLACEMENTS, ...P.MATCH_REPLACEMENTS, [P.SEASON_ANCHOR, () => P.SEASON_CODE]];
   for (const [anchor, code] of wrapped) undone = undone.replace(code(), () => anchor);
-  check(patchedMain.length - origMain.length === wrapped.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length)
-    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line and the six wrapped functions (prepare, advance, load, after match, match setup, instant result)');
+  check(patchedMain.length - origMain.length === wrapped.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length + bookLine.length)
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line, the competition name line and the seven wrapped functions (prepare, advance, load, after match, match setup, instant result, season change)');
+  check(P.scorebookInsert(origMain).problem === undefined && /^globalThis\.__wlfModCompName=k=>[\w$]+\(String\(k\)\);$/.test(bookLine) && patchedMain.includes(P.SEASON_CODE)
+    && P.ADVANCE_CODE.includes('__wlfModScorebook') && P.SETTLE_CODE.includes('__wlfModScorebook') && panel.includes('installScorebook(globalThis'),
+  '(2) scorebook: the season change wrapper and the competition names are in the game, load and advance tell the book, and the shipped panel registers it', bookLine);
+  await shippedScorebook(path.join(chk, 'wlf-mod.mjs'), patchedMain);
   check(P.matchExtrasProblem(origMain) === null && patchedMain.includes(P.ENGINE_CODE) && patchedMain.includes(P.SETUP_CODE)
     && panel.includes('installMatchExtras(globalThis') && P.ENGINE_CODE.includes('__wlfModMatchExtras'),
   '(2) match day extras: both hooks are in the game (match setup and instant result) and the shipped panel registers __wlfModMatchExtras');

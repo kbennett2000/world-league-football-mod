@@ -25,6 +25,7 @@ const NOTES = {
   _stayYoung: 'true: every first-team player at your club older than stayYoungAge is set back to that age, on match days and when you switch it on. false: off.',
   _stayYoungAge: 'The age Stay young keeps your players at: a whole number 18-40.',
   _keepHappy: 'true: no player at your club stays unsettled, in a dispute or on a transfer request (the game\'s own Settle, on match days and when you switch it on), so his morale can reach 100 and he will talk about a new contract. false: off.',
+  _scorebook: 'true (default): the mod keeps its own copy of every final score the career holds, in its own storage (never in the save), so past seasons can be looked up in the panel. It only reads the career. false: nothing more is copied.',
 };
 
 /** The defaults: the settings built into the panel's source. */
