@@ -5,13 +5,17 @@
 For Linux PCs and the Steam Deck, where World League Football runs through Proton (Steam's tool for running Windows games). It
 works with normal Steam and with Steam installed as a Flatpak. You don't need to install anything else.
 
+**Already have version 1.0.0?** You don't need to remove it. Do steps 1 to 4 with the new download, then choose **Install the
+mod**. It asks "Update the mod in the game from version 1.0.0 (or earlier) to version 1.1.0?". Confirm and wait about a minute.
+Your settings, careers and launch option line stay as they are, so you can skip step 6.
+
 **On a Steam Deck, do all of this in Desktop Mode:** press the **Steam** button, choose **Power**, then
 **Switch to Desktop**. To go back to Game Mode afterwards, double-click **Return to Gaming Mode** on the desktop.
 
 ## 1. Download
 
 1. Open a web browser and go to the [Releases page](https://github.com/kbennett2000/world-league-football-mod/releases/latest).
-2. Under **Assets**, click **wlf-mod-1.0.0-linux-x64.zip** (the version number may be higher). It saves to your **Downloads**
+2. Under **Assets**, click **wlf-mod-1.1.0-linux-x64.zip** (the version number may be higher). It saves to your **Downloads**
    folder.
 
 ## 2. Unzip

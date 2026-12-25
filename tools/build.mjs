@@ -192,6 +192,8 @@ function readme(os) {
     'Change the names and aggression bless and curse use, or turn off the pre-match bless, the full-size club logos or the inbox',
     'marking after each match, in the panel\'s Settings section in the game. More settings are in the settings file: run the',
     'program and choose "Open settings".',
+    'The panel\'s "Match day extras" (run up the score, weaken or curse the team you play, for that match only) are off until you',
+    'switch them on there. They change only your own matches, never the players in your career.',
     '',
     'REMOVE',
     'Run the program and choose "Remove the mod". Then clear the Launch Options box in Steam, or the mod comes back.',

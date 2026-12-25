@@ -85,13 +85,20 @@ clean separation.
    final contract offer), and **Continue** works straight away. Nothing was answered or deleted. The game's log has one line like
    `[wlf-mod] inbox after match <fixture>: 6 marked read`. Untick **Mark my inbox read after each match** and play another: the
    messages stay unread.
-8. **Team injury (1.1.0):** in the panel, find an AI club, click the injury button and pick an injury **other than hamstring**
+8. **Team injury (1.1.0)** — *confirmed by a person in the real game, 2026-12-24*: in the panel, find an AI club, click the injury button and pick an injury **other than hamstring**
    from the list that opens under it (the button then shows its name), type a time out, click **Team injure** and confirm. In
    the game, that club's players show **that** injury and return date; one who was injured before shows the new one. Play on until
    that club has a match: the game fills its team from reserves, the academy or new young players, the match is played, and those
    players are still in its squad afterwards. Then undo with the Editor: **Club** → pick the club → **Rivals & Squad** → **Heal
    everyone**. Optionally injure your own club: the panel warns, and your next match day heals everyone (`[advance]` line with
    "heal ok").
+9. **Match day extras (1.1.0)** — *confirmed by a person in the real game, 2026-12-24*: in the panel under **Match day extras**,
+   all three start **Off**. Set **Run up the score** and **Weaken the team I'm playing** to **High** and the curse **On**, then
+   play one of your matches (watched or instant): the score is very one-sided, and the game's log has one
+   `[wlf-mod] match day extras [live|instant] <fixture> (home|away): …` line. Afterwards the other club's players have their
+   names and ratings as before. Set everything back to **Off**: the next match is normal.
+
+Kris tried every 1.1.0 feature in the real game on 2026-12-24 (checklist 6 to 9) and reported that all of it works.
 
 ## The standalone program (wlf-mod / wlf-mod.exe)
 
@@ -158,7 +165,7 @@ Proven on this computer without the game running (2026-12-23):
 Confirmed by a person in the real game (2026-12-24): the full-size logos and the inbox marked read after a match (checklist 6
 and 7).
 
-Not proven (needs the game, see checklist 8): the game's real editor accepting the team injury, and the call-ups that follow.
+Confirmed by a person in the real game (2026-12-24): the team injury (checklist 8), after the fix below.
 
 ### 1.1.0: which mod is in the game (version stamp, update, never downgrade)
 
@@ -203,8 +210,31 @@ panel's own button and list (why: FINDINGS.md section 11). Proven on this comput
   a select and a date box: both caught); the injury choice is a button and list items with keyboard handling; the refresh waits
   while a mouse button is down in the panel, the list is open, or the focus is in the panel.
 
-Not proven: that the new list works in the game under Proton (checklist 8 now asks for an injury other than hamstring). It uses
-the same in-page click pattern as the panel's player and club lists, which work there.
+Confirmed by a person in the real game (2026-12-24): the new list works in the game under Proton (checklist 8).
+
+### 1.1.0: match day extras (run up the score, weaken or curse the team he plays)
+
+Two optional wrappers in the main script: `liveMatchSetup` (watched matches, and resuming a saved part-way match) and
+`runEngine` (instant results, only when a manager's club plays). Each hands the panel's `__wlfModMatchExtras` a copy of the match
+input; the game's own objects are never changed. If either anchor is missing or appears twice, both are left out and the rest of
+the mod installs. Strengths: run up ×1.5 / ×2.5 / ×4 and weaken ×0.8 / ×0.6 / ×0.4 on the side's team spirit, chosen from the
+earlier engine measurements (the planned 40-match measuring run was stopped at Kris's request). Proven on this computer
+(2026-12-24, game closed) and in CI:
+
+- **Unit tests 128 pass, 0 fail** (`tests/match-extras.test.mjs` new; `tests/patch.test.mjs` checks the hooks, the hand-over, an
+  error inside the extras leaving the match untouched, the optional anchors, and the settings file limits).
+- **On copies of the current game build, 84/84** (`node tests/e2e-copies.mjs`): both hooks go in, the main script differs only by
+  the six wrapped functions plus the store exposure and the injury line, and the shipped panel registers the extras.
+- **The built program**, 64/64; `node tests/check-build.mjs` passes.
+- **Five full-engine matches with everything at its strongest** (headless careers, the patched code, in parallel): all finished
+  with no errors; 33-0, 28-0, 35-0, 29-0, 35-0. His club was at home in all five; away is covered by the unit tests.
+- **The curse leaves the real players alone**: a match with the curse on, once played through and once saved part way (with a
+  substitution), reloaded and resumed. In both, every opposing player's name, rating, potential, abilities, weak foot and
+  personality were identical to before the match; only what any match changes differed (energy, morale, form, ratings,
+  appearances, cards, an injury). The saved part-way match holds only the fixture, seed, mode and commands, never the copies.
+
+Confirmed by a person in the real game (2026-12-24): all three extras (checklist 9). Not tried: cup and friendly matches (the
+same two code paths as league matches).
 
 **Proven on this computer, without the game running** (logs from `npm test` and `node tests/e2e-copies.mjs`):
 
@@ -330,29 +360,31 @@ the same in-page click pattern as the panel's player and club lists, which work 
 
 ## What's installed now
 
-- **Mod 1.1.0 installed, build `c5e89253f4b4f06e`** (pre-match bless, the match-day triggers, bless aggression 99, full-size
-  logos, inbox marked read after each match, team injury, and the version stamp), in `World League Football` (game version
-  1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC). Reverted and applied again 2026-12-24 with the game closed (checked
-  right before each write); `verify` OK:
-  - `resources/app.asar` SHA-256 `227e26ff9185d1079c17f48cf8e8e10d1dc20e68b23f508db628774672e093b3` (header hash `ae84f05e121c…`);
-  - `World League Football.exe` SHA-256 `b7335b9b528ffabbd6dccdc6bfd854e4df25aa7e41c9ac66b8adff19c1d6d671` (only the embedded hash changed).
+- **Mod 1.1.0 installed, build `4eb489ac13639f24`** (pre-match bless, the match-day triggers, bless aggression 99, full-size
+  logos, inbox marked read after each match, team injury with the panel's own injury list, the version stamp, and the match day
+  extras), in `World League Football` (game version 1.4.0-6, the build Steam installed 2026-12-23 01:30 UTC). Reverted and
+  applied again 2026-12-24 with the game closed (checked right before each write); `verify` OK:
+  - `resources/app.asar` SHA-256 `dce029a6d15413011777861f2d00737b85ba110d3d888785b335c274b2ae7e32` (header hash `a57afb7e4447…`);
+  - `World League Football.exe` SHA-256 `52535d2655c6350e3fe7fe235b18d5f44f6466e7ff620e6b16ab177fb4e8ddfc` (only the embedded hash changed).
   - The original files in all three backups hashed the same before and after (only this build's `manifest.json` gained the new
     `patched` record, as every apply writes).
-  - `node tools/patch.mjs status` says `MODDED (applied by this tool)` and `mod in game : version 1.1.0 (c5e89253f4b4f06e) …
-    up to date`.
+  - `node tools/patch.mjs status` says `MODDED (applied by this tool)` and `mod in game : version 1.1.0 (4eb489ac13639f24) …
+    up to date`. This is the code released as 1.1.0: the release only changed documents, so it still counts as up to date.
 - **Originals** of this build in `backup/1.4.0-6-bf29bae5a4c9/`: app.asar `6626ef9a…1dd3c`, exe `54763047…fb5731` (see its
   `manifest.json`). Keep this folder.
 - **Originals of earlier builds**, kept for the record: `backup/1.4.0-6-625600308f56/` (app.asar `2f54b541…`, exe `0fd0941b…`) and
   `backup/1.4.0-6-f4c1063dc495/` (app.asar `8baaa869…`, exe `03e991bf…`). Their manifests' `patched` entries describe installs
   that Steam has since replaced.
-- **Launch wrapper** `tools/wlf-launch.sh`: written and tested, **not yet set in Steam** (that's yours to do; see README.md).
+- **Launch wrapper** `tools/wlf-launch.sh`: written and tested. Steam's launch option may run it from this folder, so this folder
+  stays on finished code (work happens in separate worktrees).
 - **Settings built in:**
   - last names "curse" / "bless";
   - aggression 99 for bless and for curse (`blessAggression`, `curseAggression`);
   - reputation included (bless 100, curse 0);
   - ca-ching to €2,000,000,000;
   - hotkey Ctrl+Shift+M;
-  - **pre-match bless on**, **full-size logos on**, **inbox after a match on**.
+  - **pre-match bless on**, **full-size logos on**, **inbox after a match on**;
+  - **match day extras off** (run up ×1.5 / ×2.5 / ×4, weaken ×0.8 / ×0.6 / ×0.4).
 
 **To undo:** close the game, then run `node tools/patch.mjs revert` in this folder. Or in Steam: Properties → Installed Files →
 **Verify integrity of game files**.

@@ -2,7 +2,8 @@
 
 [Home](../README.md) · [← Previous: Installing on Linux and Steam Deck](install-linux.md) · [Next: Settings →](settings.md)
 
-The panel is where you bless, curse and get money. It only works while a career is open.
+The panel is where you bless, curse, injure a club, get money and switch on the match day extras. It only works while a career
+is open.
 
 ## Opening and closing it
 
@@ -84,10 +85,26 @@ day.
 If the panel shows "Team injury isn't available" instead of the row, the game has changed after an update; everything else in the
 panel still works.
 
+## Match day extras
+
+Under **Match day extras** there are three rows of buttons. **All three are off until you switch them on.** Click a button to
+choose; the chosen one is highlighted, and the choice is kept when you restart the game. Nothing asks you to confirm, because
+nothing in your career changes: they only change your own matches, from the next one, watched or instant, home or away.
+
+- **Run up the score**: **Off**, **Low**, **Medium** or **High**. Your team plays with extra team spirit, so it scores more goals.
+- **Weaken the team I'm playing**: **Off**, **Low**, **Medium** or **High**. The club you play has lower team spirit in that match.
+- **Curse the team I'm playing, for that match only**: **Off** or **On**. Every player of the club you play plays that match with
+  the curse's lowest stats. The real players are not changed or renamed, and after the match they're just as before, apart from
+  what any match changes (tiredness, form, cards, injuries).
+
+With everything on high, expect scores like 30-0. To change how strong low, medium and high are, see [Settings](settings.md).
+If the panel says "Match day extras aren't available", a game update has changed the part of the game they need; everything else
+still works.
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three
 things on or off: **Bless my squad before each match**, **Show club logos full size on mouse over** and **Mark my inbox read
-after each match**. Everything is explained on the [Settings](settings.md) page.
+after each match**. Everything, including the match day extras, is explained on the [Settings](settings.md) page.
 
 [Home](../README.md) · [← Previous: Installing on Linux and Steam Deck](install-linux.md) · [Next: Settings →](settings.md)
