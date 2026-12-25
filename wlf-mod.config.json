@@ -23,5 +23,6 @@
     "high": 0.4
   },
   "stayYoung": false,
-  "stayYoungAge": 25
+  "stayYoungAge": 25,
+  "keepHappy": false
 }

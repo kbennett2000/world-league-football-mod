@@ -107,6 +107,11 @@ Not in the 1.1.0 download yet. Under **Settings**, tick **Stay young: keep my pl
 it (18 to 40, 25 to start). Any first-team player at your club older than that is set back to it straight away, and again on
 every match day; younger players are left alone. The **Result** box says how many were changed.
 
+## Keep everyone happy (coming in the next version)
+
+Not in the 1.1.0 download yet. Under **Settings**, tick **Keep everyone happy**. Any player at your club who is unsettled, in a
+dispute or asking to leave is settled straight away and his morale is filled up, and the same happens on every match day.
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three

@@ -347,7 +347,7 @@ export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
 export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
 export const STAY_YOUNG_AGES = [18, 40];
 export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false,
-  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25 };
+  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25, keepHappy: false };
 
 export function loadConfig(file) {
   let cfg;
@@ -357,7 +357,7 @@ export function loadConfig(file) {
   for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = structuredClone(v);
   const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean',
     runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object',
-    stayYoung: 'boolean', stayYoungAge: 'number' };
+    stayYoung: 'boolean', stayYoungAge: 'number', keepHappy: 'boolean' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {

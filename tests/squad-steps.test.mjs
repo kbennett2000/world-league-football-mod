@@ -124,3 +124,74 @@ test('settings file: stayYoung and stayYoungAge are checked; an older file witho
     assert.throws(() => P.loadConfig(file), /stayYoung/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Keep everyone happy: a stand-in whose player.settle behaves as the game's editor (p$n): it refuses a settled player, and otherwise
+// clears the transfer request and its reason, the unsettled flag and its reason, a promised sale and the story (a dispute).
+function unhappyCareer(players, extra = {}) {
+  const sent = [];
+  const store = {
+    state: { userTeamId: 'me', playersMap: { me: players, ai: [{ id: 'x0', name: 'Other', unsettled: true }] } },
+    liveEditStatus: () => ({ block: null }),
+    liveEdit(a) {
+      sent.push(a);
+      const p = Object.values(this.state.playersMap).flat().find(q => q.id === a.id);
+      if (a.kind === 'player.set' && p) { p.age = a.age; return { success: true }; }
+      if (a.kind !== 'player.settle' || !p) return { success: false, key: 'ledit.error.notFound' };
+      if (!(p.transferRequest || p.unsettled || p.story || p.promisedSale)) return { success: false, key: 'ledit.player.error.settled' };
+      p.transferRequest = false; delete p.requestReason; p.unsettled = false; delete p.unsettledReason; delete p.promisedSale; delete p.story;
+      return { success: true };
+    },
+    ...extra,
+  };
+  return { store, sent };
+}
+const happyOn = () => { const st = memory(); mod.saveSetting(st, 'keepHappy', true, CONFIG); return st; };
+
+test('keep everyone happy: off by default, saved like the other switches', () => {
+  const st = memory();
+  assert.equal(mod.loadSettings(st, CONFIG).keepHappy, false); assert.equal(CONFIG.keepHappy, false);
+  assert.ok(mod.saveSetting(st, 'keepHappy', true, CONFIG).ok);
+  assert.equal(mod.loadSettings(st, CONFIG).keepHappy, true);
+  assert.equal(mod.saveSetting(st, 'keepHappy', 1, CONFIG).ok, false);
+  assert.equal(mod.resetSettings(st, CONFIG).keepHappy, false);
+});
+
+test('keep everyone happy: one player.settle for each of his players in a dispute, on a transfer request or unsettled; the content are left alone', () => {
+  const players = [
+    { id: 'a', name: 'Dispute', story: { kind: 'dispute', club: 'me', since: '2026-08-01' }, transferRequest: true, requestReason: { key: 'request.why.DISPUTE' }, isTransferListed: true },
+    { id: 'b', name: 'Wants Out', unsettled: true, unsettledReason: { key: 'request.why.CONTRACT' }, transferRequest: true, requestReason: { key: 'request.why.CONTRACT' } },
+    { id: 'c', name: 'Unsettled', unsettled: true, unsettledReason: { key: 'request.why.AGENT_LEAK' } },
+    { id: 'd', name: 'Content' },
+    { id: 'e', name: 'Other Story', story: { kind: 'loanLove', club: 'x' } },
+  ];
+  assert.deepEqual(players.map(mod.unhappyReasons), [['dispute', 'transfer request'], ['transfer request', 'unsettled'], ['unsettled'], [], []]);
+  const { store, sent } = unhappyCareer(players);
+  const lines = [];
+  const r = mod.runSquadFirst(store, null, CONFIG, happyOn(), { log: { info: l => lines.push(l), warn: l => lines.push('WARN ' + l) } });
+  assert.deepEqual(sent, ['a', 'b', 'c'].map(id => ({ kind: 'player.settle', id })));
+  assert.equal(r.changed, 3); assert.equal(r.text, 'keep happy 3');
+  assert.ok(players.every(p => !mod.unhappyReasons(p).length), 'nobody left unhappy');
+  assert.equal(players[0].isTransferListed, true, 'a transfer listing (his own choice) is kept, as the game\'s Settle keeps it');
+  assert.deepEqual(players[4].story, { kind: 'loanLove', club: 'x' }, 'a story that is not a dispute is left alone');
+  assert.equal(store.state.playersMap.ai[0].unsettled, true, 'other clubs untouched');
+  assert.deepEqual(lines, ['[wlf-mod] keep everyone happy: 3 settled: Dispute (dispute, transfer request), Wants Out (transfer request, unsettled), Unsettled (unsettled)']);
+  sent.length = 0;
+  assert.equal(mod.runSquadFirst(store, null, CONFIG, happyOn(), { log: quiet }).changed, 0); assert.equal(sent.length, 0, 'nothing sent the second time');
+});
+
+test('keep everyone happy runs before stay young; a refused or throwing player stops nothing; off, live or pending: nothing sent', () => {
+  const players = [{ id: 'a', name: 'A', age: 33, unsettled: true }, { id: 'b', name: 'B', unsettled: true }, { id: 'c', name: 'C', transferRequest: true }];
+  const { store, sent } = unhappyCareer(players);
+  const real = store.liveEdit.bind(store);
+  store.liveEdit = a => { if (a.kind === 'player.settle' && a.id === 'b') throw new Error('boom'); return real(a); };
+  const st = happyOn(); mod.saveSetting(st, 'stayYoung', true, CONFIG);
+  const r = mod.runSquadFirst(store, null, CONFIG, st, { log: quiet });
+  assert.deepEqual(sent.map(a => a.kind + ':' + a.id), ['player.settle:a', 'player.settle:c', 'player.set:a'], 'b threw inside the editor; a and c still settled, then stay young');
+  assert.equal(r.text, 'keep happy 2, stay young 1'); assert.equal(r.warn, true);
+  assert.equal(players[0].unsettled, false); assert.equal(players[2].transferRequest, false); assert.equal(players[0].age, 25);
+  for (const [label, extra, settings] of [['off', {}, memory()], ['live', { liveOn: true }, happyOn()], ['pending', { state: { userTeamId: 'me', pendingMatch: { fixtureId: 'f' }, playersMap: { me: [{ id: 'z', unsettled: true }] } } }, happyOn()]]) {
+    const u = unhappyCareer([{ id: 'z', unsettled: true }], extra);
+    mod.runSquadFirst(u.store, null, CONFIG, settings, { log: quiet });
+    assert.equal(u.sent.length, 0, label);
+  }
+});
