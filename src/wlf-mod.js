@@ -2085,7 +2085,8 @@ function mountPanel(config) {
             () => applyBulk(store(), plan, undoDb()).then(r => { bulk.hasUndo = null; return r; }));
         } catch (e) { ui.lines = [`Not loaded: ${e?.message ?? e}`]; } finally { bulk.busy = false; render(); }
       };
-      if (bulk.hasUndo === null) { bulk.hasUndo = false; undoDb().get().then(u => { bulk.hasUndo = !!u && u.career === careerKey(store()?.state); render(); }, () => {}); }
+      // redrawn only when there is an undo to show (a redraw for nothing would take the focus from whatever he is typing or picking)
+      if (bulk.hasUndo === null) { bulk.hasUndo = false; undoDb().get().then(u => { if (u && u.career === careerKey(store()?.state)) { bulk.hasUndo = true; render(); } }, () => {}); }
       root.append(h('div', { class: 'row' },
         h('button', { id: 'wlfm-bulk-save', onclick: () => { saveSheet(); } }, 'Save sheet'),
         h('button', { id: 'wlfm-bulk-load', onclick: () => { loadSheet(); } }, 'Load edited sheet'),
