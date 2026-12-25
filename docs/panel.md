@@ -101,6 +101,12 @@ With everything on high, expect scores like 30-0. To change how strong low, medi
 If the panel says "Match day extras aren't available", a game update has changed the part of the game they need; everything else
 still works.
 
+## Stay young (coming in the next version)
+
+Not in the 1.1.0 download yet. Under **Settings**, tick **Stay young: keep my players at age** and type the age in the box next to
+it (18 to 40, 25 to start). Any first-team player at your club older than that is set back to it straight away, and again on
+every match day; younger players are left alone. The **Result** box says how many were changed.
+
 ## Settings in the panel
 
 At the bottom, under **Settings**, you can change the default last names and bless and curse aggression, and turn three

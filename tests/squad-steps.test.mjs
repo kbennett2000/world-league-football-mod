@@ -1,0 +1,126 @@
+// The squad steps that run before the match-day heal/bans/energy/morale: Stay young. The career check through the real game code
+// (an old squad kept at the chosen age across the game's own season change) is in docs/developers/TESTING.md.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.__WLF_MOD_TEST__ = true;
+const mod = await import('../src/wlf-mod.js');
+const CONFIG = mod.BUILT_IN_CONFIG;
+
+const memory = (init = {}) => { const m = new Map(Object.entries(init)); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+const on = (age = 25) => { const st = memory(); mod.saveSetting(st, 'stayYoung', true, CONFIG); mod.saveSetting(st, 'stayYoungAge', age, CONFIG); return st; };
+const quiet = { info() {}, warn() {} };
+
+// A stand-in store whose player.set behaves as the game's for age (15-45 accepted, written to the player).
+function career(ages, extra = {}) {
+  const mine = ages.map((age, i) => ({ id: `p${i}`, name: `Player ${i}`, age }));
+  const other = [{ id: 'x0', name: 'Other', age: 36 }];
+  const sent = [];
+  const store = {
+    state: { userTeamId: 'me', playersMap: { me: mine, ai: other } },
+    liveEditStatus: () => ({ block: null }),
+    liveEdit(a) {
+      sent.push(a);
+      const p = [...mine, ...other].find(q => q.id === a.id);
+      if (a.kind !== 'player.set' || !p) return { success: false, key: 'ledit.error.notFound' };
+      if (!Number.isInteger(a.age) || a.age < 15 || a.age > 45) return { success: false, key: 'ledit.error.value' };
+      p.age = a.age;
+      return { success: true };
+    },
+    ...extra,
+  };
+  return { store, mine, other, sent };
+}
+
+test('settings: off and 25 by default, saved like the other switches, the age 18-40 only', () => {
+  const st = memory();
+  let s = mod.loadSettings(st, CONFIG);
+  assert.equal(s.stayYoung, false); assert.equal(s.stayYoungAge, 25);
+  assert.equal(CONFIG.stayYoung, false, 'off in the built-in config'); assert.equal(CONFIG.stayYoungAge, 25);
+  assert.ok(mod.saveSetting(st, 'stayYoung', true, CONFIG).ok);
+  for (const [v, want] of [['30', 30], [18, 18], [40, 40], [' 22 ', 22]]) assert.equal(mod.saveSetting(st, 'stayYoungAge', v, CONFIG).settings.stayYoungAge, want);
+  for (const bad of [17, 41, 25.5, 'abc', '', null, '30x']) assert.equal(mod.saveSetting(st, 'stayYoungAge', bad, CONFIG).ok, false, String(bad));
+  assert.equal(mod.saveSetting(st, 'stayYoung', 'yes', CONFIG).ok, false);
+  s = mod.loadSettings(st, CONFIG);
+  assert.equal(s.stayYoung, true); assert.equal(s.stayYoungAge, 22);
+  assert.equal(mod.loadSettings(memory({ [mod.SETTINGS_KEY]: JSON.stringify({ stayYoungAge: 99 }) }), CONFIG).stayYoungAge, 25, 'a bad saved age is ignored');
+  assert.equal(mod.loadSettings(null, { ...CONFIG, stayYoung: true, stayYoungAge: 30 }).stayYoungAge, 30, 'the settings file sets the start');
+  assert.equal(mod.resetSettings(st, CONFIG).stayYoung, false, 'Reset to defaults');
+});
+
+test('only his first-team players older than the age get player.set {age}; the younger and the same age are left alone', () => {
+  const { store, mine, other, sent } = career([19, 25, 26, 31, 38]);
+  assert.deepEqual(mod.stayYoungPayloads(store.state, 25), [{ kind: 'player.set', id: 'p2', age: 25 }, { kind: 'player.set', id: 'p3', age: 25 }, { kind: 'player.set', id: 'p4', age: 25 }]);
+  assert.deepEqual(mod.stayYoungPayloads(store.state, 17), [], 'an age outside 18-40 sends nothing');
+  const r = mod.runSquadFirst(store, { id: 'f', played: false }, CONFIG, on(25), { log: quiet });
+  assert.equal(r.changed, 3); assert.equal(r.text, 'stay young 3');
+  assert.deepEqual(mine.map(p => p.age), [19, 25, 25, 25, 25]);
+  assert.equal(other[0].age, 36, 'other clubs untouched');
+  assert.ok(sent.every(a => Object.keys(a).sort().join() === 'age,id,kind'), 'nothing but the age is sent');
+  sent.length = 0;
+  assert.equal(mod.runSquadFirst(store, { id: 'f' }, CONFIG, on(25), { log: quiet }).changed, 0, 'second run: nothing to change');
+  assert.equal(sent.length, 0);
+});
+
+test('one [wlf-mod] line names who was changed; nothing written when nobody needed it', () => {
+  const lines = [];
+  const log = { info: l => lines.push(l), warn: l => lines.push('WARN ' + l) };
+  const { store } = career([24, 33]);
+  mod.runSquadFirst(store, null, CONFIG, on(25), { log });
+  assert.deepEqual(lines, ['[wlf-mod] stay young: 1 set to 25: Player 1 (33)']);
+  mod.runSquadFirst(store, null, CONFIG, on(25), { log });
+  assert.equal(lines.length, 1);
+});
+
+test('off, a match being resumed, a live match, a blocked editor or no career: nothing is sent', () => {
+  for (const [label, extra, settings, match] of [
+    ['switch off', {}, memory(), null],
+    ['pending match', { state: { userTeamId: 'me', pendingMatch: { fixtureId: 'f' }, playersMap: { me: [{ id: 'a', age: 33 }] } } }, on(), { id: 'f' }],
+    ['live match', { liveOn: true }, on(), null],
+    ['editor blocked', { liveEditStatus: () => ({ block: 'ledit.block.match' }) }, on(), null],
+    ['no career', { state: {} }, on(), null],
+  ]) {
+    const { store, sent } = career([33], extra);
+    mod.runSquadFirst(store, match, CONFIG, settings, { log: quiet });
+    assert.equal(sent.length, 0, label);
+  }
+});
+
+test('a refused or throwing player never stops the others, and the step never throws', () => {
+  const { store, mine } = career([30, 31, 32]);
+  const real = store.liveEdit.bind(store);
+  store.liveEdit = a => { if (a.id === 'p0') throw new Error('boom'); if (a.id === 'p1') return { success: false, key: 'ledit.error.value' }; return real(a); };
+  const lines = [];
+  const r = mod.runSquadFirst(store, null, CONFIG, on(25), { log: { info: l => lines.push(l), warn: l => lines.push('WARN ' + l) } });
+  assert.equal(r.changed, 1); assert.equal(r.warn, true);
+  assert.deepEqual(mine.map(p => p.age), [30, 31, 25]);
+  assert.match(lines[0], /^WARN \[wlf-mod\] stay young: 1 set to 25: Player 2 \(32\); not changed: Player 0: error \(boom\); Player 1: refused \(ledit\.error\.value\)$/);
+});
+
+test('installSquadFirst registers the step where the patched game calls it', () => {
+  const target = {};
+  mod.installSquadFirst(target, CONFIG, on(25));
+  const { store, mine } = career([40]);
+  const r = target.__wlfModSquadFirst(store, { id: 'f' });
+  assert.equal(r.changed, 1); assert.equal(mine[0].age, 25);
+});
+
+test('settings file: stayYoung and stayYoungAge are checked; an older file without them gets off and 25', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const P = await import('../src/patcher.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wlfm-sy-'));
+  const file = path.join(dir, 'c.json');
+  const base = JSON.parse(fs.readFileSync(new URL('../wlf-mod.config.json', import.meta.url), 'utf8'));
+  try {
+    const old = { ...base }; delete old.stayYoung; delete old.stayYoungAge;
+    fs.writeFileSync(file, JSON.stringify(old));
+    const cfg = P.loadConfig(file);
+    assert.equal(cfg.stayYoung, false); assert.equal(cfg.stayYoungAge, 25);
+    for (const bad of [17, 41, 30.5, '30']) {
+      fs.writeFileSync(file, JSON.stringify({ ...base, stayYoungAge: bad }));
+      assert.throws(() => P.loadConfig(file), /stayYoungAge/, String(bad));
+    }
+    fs.writeFileSync(file, JSON.stringify({ ...base, stayYoung: 'yes' }));
+    assert.throws(() => P.loadConfig(file), /stayYoung/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

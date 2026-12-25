@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4}}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -226,6 +226,77 @@ export function runPreMatchBless(store, match, config = BUILT_IN_CONFIG, storage
     else console.warn(`[wlf-mod] pre-match bless ${payload.id}: ${describeResult(result)}`);
   }
   return done;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Squad steps that run before the match-day heal/bans/energy/morale (globalThis.__wlfModSquadFirst), and once when switched on.
+
+/** Stay young: the ages the panel accepts (the game's editor accepts 15-45). */
+export const STAY_YOUNG_AGES = [18, 40];
+export const validStayYoungAge = n => Number.isInteger(n) && n >= STAY_YOUNG_AGES[0] && n <= STAY_YOUNG_AGES[1];
+
+/** One player.set {age} for each first-team player of the user's club older than `age`. Younger players are left alone. */
+export function stayYoungPayloads(state, age) {
+  if (!validStayYoungAge(age)) return [];
+  return (state?.playersMap?.[state?.userTeamId] ?? [])
+    .filter(p => p && typeof p.id === 'string' && Number.isFinite(p.age) && p.age > age)
+    .map(p => ({ kind: 'player.set', id: p.id, age }));
+}
+
+/** Why the squad steps can't run now (no career, editor blocked, a match live or pending), or null. */
+export function squadStepBlock(store) {
+  const state = store?.state;
+  if (!state?.userTeamId) return 'No career is open.';
+  if (state.pendingMatch) return 'Not while a match is unfinished.';
+  if (store.liveOn || store.liveScreenHeld) return 'Not available while a match is on.';
+  return blockReason(store);
+}
+
+/** Stay young now: {changed, line} (line is null when nobody needed changing). Each player on his own. */
+export function runStayYoung(store, age) {
+  const state = store?.state;
+  const byId = new Map((state?.playersMap?.[state?.userTeamId] ?? []).map(p => [p.id, p]));
+  const done = [], refused = [];
+  for (const payload of stayYoungPayloads(state, age)) {
+    const p = byId.get(payload.id), was = p?.age;
+    const result = safeEdit(store, payload);
+    if (result?.success) done.push(`${p?.name ?? payload.id} (${was})`);
+    else refused.push(`${p?.name ?? payload.id}: ${describeResult(result)}`);
+  }
+  if (!done.length && !refused.length) return { changed: 0, line: null };
+  const parts = [];
+  if (done.length) parts.push(`${done.length} set to ${age}: ${done.join(', ')}`);
+  if (refused.length) parts.push(`not changed: ${refused.join('; ')}`);
+  return { changed: done.length, line: `stay young: ${parts.join('; ')}`, warn: refused.length > 0 };
+}
+
+/**
+ * The squad steps, called by the patched game on match days before heal, bans, energy and morale (and by the panel when a step is
+ * switched on). Returns {changed, text, warn} for the game's pre-match line; each step writes its own [wlf-mod] line naming who was
+ * changed. A failing step never stops the others, nor the game's steps after these.
+ */
+export function runSquadFirst(store, match, config = BUILT_IN_CONFIG, storage = null, { log = console } = {}) {
+  const settings = loadSettings(storage, config);
+  if (!settings.stayYoung) return null;
+  if (match && (match.played || store?.state?.pendingMatch)) return null;
+  const block = squadStepBlock(store);
+  if (block) return { changed: 0, text: `squad steps skipped (${block})` };
+  let changed = 0, warn = false;
+  const text = [];
+  if (settings.stayYoung) {
+    try {
+      const r = runStayYoung(store, settings.stayYoungAge);
+      changed += r.changed;
+      text.push(`stay young ${r.changed}`);
+      if (r.line) { (r.warn ? log.warn : log.info).call(log, `[wlf-mod] ${r.line}`); warn ||= !!r.warn; }
+    } catch (e) { warn = true; text.push(`stay young error ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+  return { changed, text: text.join(', '), warn };
+}
+
+/** Registers the squad steps where the patched game looks for them (globalThis.__wlfModSquadFirst). */
+export function installSquadFirst(target, config = BUILT_IN_CONFIG, storage = null) {
+  target.__wlfModSquadFirst = (store, match) => runSquadFirst(store, match, config, storage);
 }
 
 /** Registers the pre-match bless where the patched game looks for it (globalThis.__wlfModPreMatch). */
@@ -509,6 +580,9 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
   // The match day extras are off unless the config or the panel turns them on.
   for (const key of LEVEL_SETTINGS) settings[key] = LEVELS.includes(config[key]) ? config[key] : 'off';
   settings.curseOpponent = config.curseOpponent === true;
+  // Stay young is off unless the config or the panel turns it on.
+  settings.stayYoung = config.stayYoung === true;
+  settings.stayYoungAge = validStayYoungAge(config.stayYoungAge) ? config.stayYoungAge : 25;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -520,6 +594,8 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
       for (const key of SWITCHES) if (typeof saved?.[key] === 'boolean') settings[key] = saved[key];
       for (const key of LEVEL_SETTINGS) if (LEVELS.includes(saved?.[key])) settings[key] = saved[key];
       if (typeof saved?.curseOpponent === 'boolean') settings.curseOpponent = saved.curseOpponent;
+      if (typeof saved?.stayYoung === 'boolean') settings.stayYoung = saved.stayYoung;
+      if (validStayYoungAge(saved?.stayYoungAge)) settings.stayYoungAge = saved.stayYoungAge;
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -536,7 +612,11 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validAggression(n)) return { ok: false, error: `Aggression must be a whole number from ${LIMITS.ability[0]} to ${LIMITS.ability[1]}.` };
     clean = n;
-  } else if (SWITCHES.includes(key) || key === 'curseOpponent') {
+  } else if (key === 'stayYoungAge') {
+    const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
+    if (!validStayYoungAge(n)) return { ok: false, error: `The age must be a whole number from ${STAY_YOUNG_AGES[0]} to ${STAY_YOUNG_AGES[1]}.` };
+    clean = n;
+  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung') {
     if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
     clean = value;
   } else if (LEVEL_SETTINGS.includes(key)) {
@@ -1183,6 +1263,30 @@ function mountPanel(config) {
       switchRow('preMatchBless', 'Bless my squad before each match', '(stats only, no renaming)', 'Your squad will be blessed before each match.', 'Pre-match bless is off.'),
       switchRow('logoPreview', 'Show club logos full size on mouse over', '', 'Club logos show full size when you point at them.', 'Logo preview is off.'),
       switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'));
+    // Stay young: a switch and an age box. Switching it on (or changing the age while on) runs it once at once.
+    const squadNow = () => {
+      const st = store(); const block = squadStepBlock(st);
+      if (block) { ui.lines = [`Stay young will run on your next match day. ${block}`]; return; }
+      const r = runSquadFirst(st, null, config, storage);
+      ui.lines = [r?.changed ? `Stay young: ${r.changed} player(s) set to ${names.stayYoungAge}.` : 'Stay young: nobody is older than ' + names.stayYoungAge + '.'];
+      try { st.notify?.(); } catch { /* the game redraws later */ }
+    };
+    root.append(
+      h('div', { class: 'row' }, h('label', { class: 'row', for: 'wlfm-s-stayYoung', style: 'flex:1;margin:0' },
+        h('input', { id: 'wlfm-s-stayYoung', type: 'checkbox', style: 'width:auto;flex:none', checked: names.stayYoung, onchange: e => {
+          const r = saveSetting(storage, 'stayYoung', !!e.target.checked, config);
+          if (r.ok) { names = r.settings; ui.settingsMsg = names.stayYoung ? `Players older than ${names.stayYoungAge} are kept at ${names.stayYoungAge}.` : 'Stay young is off.'; if (names.stayYoung) squadNow(); }
+          else ui.settingsMsg = r.error;
+          render();
+        } }),
+        h('span', {}, 'Stay young: keep my players at age')),
+        h('input', { id: 'wlfm-s-stayYoungAge', type: 'number', min: 18, max: 40, step: 1, style: 'width:56px;flex:none', value: String(names.stayYoungAge), 'aria-label': 'Stay young age', onchange: e => {
+          const r = saveSetting(storage, 'stayYoungAge', e.target.value, config);
+          if (r.ok) { names = r.settings; ui.settingsMsg = 'Saved.'; if (names.stayYoung) squadNow(); }
+          else ui.settingsMsg = r.error;
+          render();
+        } })),
+      h('div', { class: 'muted' }, 'Any first-team player at your club older than this age (18-40) is set back to it on match days; younger players are left alone.'));
     root.append(h('div', { class: 'row' }, h('button', { onclick: () => {
       names = resetSettings(storage, config); curseName = names.curseLastName; blessName = names.blessLastName; ui.settingsMsg = 'Back to the defaults from the settings file.'; render();
     } }, 'Reset to defaults'), h('span', { class: 'muted' }, ui.settingsMsg)));
@@ -1205,6 +1309,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
   const storage = (() => { try { return window.localStorage; } catch { return null; } })();
   // The pre-match bless and the after-match inbox step are registered at once (not when the panel opens): the game calls them.
   installPreMatch(globalThis, BUILT_IN_CONFIG, storage);
+  installSquadFirst(globalThis, BUILT_IN_CONFIG, storage);
   installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
   installMatchExtras(globalThis, BUILT_IN_CONFIG, storage);
   const start = () => {

@@ -81,6 +81,15 @@ matches are not touched.
 With all three on, expect scores like 30-0. The game's log gets one `[wlf-mod] match day extras` line per match saying what was
 used. If a game update moves the code these need, they switch off on their own and the rest of the mod keeps working.
 
+## Stay young (coming in the next version; off unless you turn it on)
+
+Not in the 1.1.0 download yet. When it's on, any first-team player at your club who is older than the age you choose (25 to
+start, 18 to 40) is set back to that age through the game's own editor. This happens on match days, at the same moments as the
+match-day boost, and once straight away when you switch it on. Younger players are left alone. The game adds a year to every
+player when a new season starts, so on your first match day after that, the mod sets them back again. Players kept young are
+very unlikely to retire, and they don't lose ratings to old age. The game's log gets one `[wlf-mod] stay young` line naming who was
+changed.
+
 ## The mod panel (you choose)
 
 Open it in the game with **Ctrl+Shift+M**, or click the small **WLF mod** button in the bottom-left corner of the screen. From

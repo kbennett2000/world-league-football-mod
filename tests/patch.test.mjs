@@ -30,7 +30,7 @@ const STUB = '(class S{static state=null;static match=null;static calls=[];stati
   + 'static{const K=["hamstring","knee","concussion"],M=210,L="en",C=t=>null;function w(e,a,t=L){const o=C(t),n=t==="tr"?1:0;return{"health.kind.hamstring":"Hamstring injury","health.kind.knee":"Knee injury"}[e]??e}'
   + 'function inj(e,a,t){return K.includes(a.injury)?Y(a.days,[1,M])?1:2:3}function Y(v,[a,b]){return Number.isInteger(v)&&v>=a&&v<=b}}})';
 
-const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; delete globalThis.__wlfModAfterMatch; delete globalThis.__wlfModInjury; return new Function(`return ${P.patchMain(STUB)}`)(); };
+const load = () => { delete globalThis.__wlfModStore; delete globalThis.__wlfModPreMatch; delete globalThis.__wlfModSquadFirst; delete globalThis.__wlfModAfterMatch; delete globalThis.__wlfModInjury; return new Function(`return ${P.patchMain(STUB)}`)(); };
 
 test('store is exposed to the panel', () => {
   const S = load();
@@ -68,6 +68,30 @@ test('pre-match hook: the pre-match bless runs after heal, bans, energy and mora
   assert.deepEqual(S.calls.map(c => c.deed ?? c.kind), ['heal', 'bans', 'energy', 'morale', 'player.set']);
   assert.equal(S.notices, 1);
   assert.equal(S.notifyMuted, false);
+});
+
+test('pre-match hook: the squad steps (stay young) run first, before heal, inside the same muted step; their text joins the line; an error in them never stops the rest', () => {
+  const S = load();
+  S.state = { userTeamId: 'u1' };
+  S.match = { id: 'f1', played: false };
+  const seen = [];
+  globalThis.__wlfModSquadFirst = (store, match) => { seen.push({ store, match, deeds: S.calls.length, muted: S.notifyMuted }); store.liveEdit({ kind: 'player.set', id: 'old', age: 25 }); return { changed: 1, text: 'stay young 1' }; };
+  let lines;
+  try { lines = captureLog(() => assert.equal(S.prepareNextMatch(), true)); } finally { delete globalThis.__wlfModSquadFirst; }
+  assert.equal(seen.length, 1); assert.equal(seen[0].store, S); assert.equal(seen[0].match, S.match);
+  assert.equal(seen[0].deeds, 0, 'before heal'); assert.equal(seen[0].muted, true);
+  assert.deepEqual(S.calls.map(c => c.deed ?? c.kind), ['player.set', 'heal', 'bans', 'energy', 'morale']);
+  assert.equal(S.notices, 1);
+  const t1 = lines.map(l => l.text).join('\n');
+  assert.ok(t1.includes('f1: stay young 1, heal ok, bans ok, energy ok, morale ok'), t1);
+  const S2 = load();
+  S2.state = { userTeamId: 'u1' };
+  S2.match = { id: 'f1', played: false };
+  globalThis.__wlfModSquadFirst = () => { throw new Error('squad steps failed'); };
+  try { lines = captureLog(() => assert.equal(S2.prepareNextMatch(), true)); } finally { delete globalThis.__wlfModSquadFirst; }
+  assert.deepEqual(S2.calls.map(c => c.deed), ['heal', 'bans', 'energy', 'morale'], 'heal, bans, energy and morale still run');
+  assert.match(lines.map(l => l.text).join('\n'), /squad steps error Error: squad steps failed/);
+  assert.equal(S2.notifyMuted, false);
 });
 
 test('pre-match hook + the real pre-match bless (src/wlf-mod.js): squad blessed, no names, second time nothing', async () => {
