@@ -6,6 +6,22 @@
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
 export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"stickToTactic":false,"simDecisions":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
+// The features the installer left out because the game changed ({feature: why}; filled in by the patcher like the config above).
+// Only the core keeps the whole mod out of a game; each of these is left out by itself, with one line in the panel and the log.
+export const GAME_OFF = /*WLF_MOD_OFF_START*/{}/*WLF_MOD_OFF_END*/;
+export const OFF_TEXT = {
+  inbox: 'Mark my inbox read after each match and Make the decisions for me are off because the game changed.',
+  logos: 'Logo preview is off because the game changed.',
+  injury: 'Team injure is off because the game changed.',
+  bulk: 'Bulk edit teams is off because the game changed.',
+  scorebook: "The scorebook's copy at the season change is off because the game changed (it still copies on load and after each day).",
+};
+/** The panel's plain lines for the features left out. */
+export const offLines = (off = GAME_OFF) => Object.keys(off ?? {}).filter(k => OFF_TEXT[k]).map(k => OFF_TEXT[k]);
+/** One [wlf-mod] log line per feature left out. */
+export function logOff(off = GAME_OFF, log = console) {
+  for (const k of Object.keys(off ?? {})) if (OFF_TEXT[k]) { try { log.warn(`[wlf-mod] ${k}: off, the game changed (${String(off[k]).slice(0, 200)})`); } catch { /* no console */ } }
+}
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -2394,6 +2410,7 @@ function mountPanel(config) {
     root.replaceChildren();
     root.append(h('h2', {}, 'WLF mod', h('button', { onclick: () => setOpen(false) }, 'Close')));
     if (block) root.append(h('div', { class: 'warn' }, block));
+    for (const line of offLines()) root.append(h('div', { class: 'muted' }, line));
 
     if (ui.confirm) {
       root.append(h('div', { class: 'box' }, h('div', { class: 'warn log' }, ui.confirm.text),
@@ -2420,7 +2437,7 @@ function mountPanel(config) {
         const now = store(), b = simBlock(now);
         if (b) return report({ lines: [b] });
         if (!Number.isInteger(n) || n < 1 || n > SIM.max) return report({ lines: [`Type a number of matches from 1 to ${SIM.max}.`] });
-        const decide = names.simDecisions === true;
+        const decide = names.simDecisions === true && !GAME_OFF.inbox;
         ask(`Play ${season ? `the rest of the season (${matchesLeft(now)} matches in the calendar now, more if cup rounds are drawn)` : n === 1 ? 'your next match' : `your next ${n} matches`} as instant results?`
           + `\n${decide ? 'Decisions that hold up Continue are made for you (your squad and your job are kept); anything else stops the run.' : 'The run stops at every decision, with the reason.'}`
           + (!season && !decide && n > matchesLeft(now) ? "\nWithout \"Make the decisions for me\" it stops at the season's last match." : ''), () => {
@@ -2435,7 +2452,7 @@ function mountPanel(config) {
         h('button', { id: 'wlfm-sim-season', type: 'button', onclick: () => (left ? start(SIM.max, true) : report({ lines: ['No matches are left this season.'] })) }, 'Rest of season')),
       h('div', { class: 'row' }, h('input', { id: 'wlfm-sim-count', type: 'number', min: 1, max: SIM.max, step: 1, value: sim.count, placeholder: 'Matches', oninput: e => { sim.count = e.target.value; } }),
         h('button', { id: 'wlfm-sim-go', type: 'button', onclick: () => start(Number(String(sim.count).trim()), false) }, 'Play')),
-      h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Make the decisions for me'),
+      GAME_OFF.inbox ? null : h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Make the decisions for me'),
         [false, true].map(v => h('button', { id: `wlfm-sim-dec-${v}`, type: 'button', class: `lvl${names.simDecisions === v ? ' sel' : ''}`, 'aria-pressed': String(names.simDecisions === v), onclick: () => {
           const r = saveSetting(storage, 'simDecisions', v, config);
           if (r.ok) names = r.settings; else ui.settingsMsg = r.error;
@@ -2496,7 +2513,7 @@ function mountPanel(config) {
           const c = checkLastName(blessName); if (!c.ok) return report({ lines: [c.error] });
           ask(`Team bless: bless all ${players.length} players of ${club.name} (last name "${c.lastName}", aggression ${names.blessAggression})?${firstEditWarning()}`, () => runTeam(store(), club.id, 'bless', blessName, effectiveConfig(config, names)));
         } }, 'Team bless')),
-        injuryRow(club, players),
+        GAME_OFF.injury ? null : injuryRow(club, players),
         (() => {
           const on = miserableClubs(storage, state).includes(club.id), own = club.id === state.userTeamId;
           return h('div', {},
@@ -2575,6 +2592,7 @@ function mountPanel(config) {
     }
 
     // Bulk edit teams: a sheet of clubs out, the edited sheet (with logos, in a ZIP) back in, a summary, one yes; and undo.
+    if (GAME_OFF.bulk) { /* left out: the line at the top says so */ } else {
     root.append(h('h3', {}, 'Bulk edit teams'));
     if (!state) root.append(h('div', { class: 'muted' }, 'No career loaded.'));
     else {
@@ -2627,6 +2645,7 @@ function mountPanel(config) {
           () => undoBulk(store(), undoDb()).then(r => { bulk.hasUndo = null; return r; })) }, 'Undo last bulk edit') : null));
       root.append(h('div', { class: 'muted' }, 'One row per club, found by its id, so you can rename twice. For logos, put the sheet and the pictures (PNG, JPEG or WebP, any size) in one ZIP and write each picture\'s file name in the Logo file column.'));
     }
+    }
 
     // Match day extras: buttons only (no native select), saved like the switches below.
     root.append(h('h3', {}, 'Match day extras'));
@@ -2669,8 +2688,8 @@ function mountPanel(config) {
       note ? h('span', { class: 'muted' }, note) : null);
     root.append(
       switchRow('preMatchBless', 'Bless my squad before each match', '(stats only, no renaming)', 'Your squad will be blessed before each match.', 'Pre-match bless is off.'),
-      switchRow('logoPreview', 'Show club logos full size on mouse over', '', 'Club logos show full size when you point at them.', 'Logo preview is off.'),
-      switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'),
+      GAME_OFF.logos ? null : switchRow('logoPreview', 'Show club logos full size on mouse over', '', 'Club logos show full size when you point at them.', 'Logo preview is off.'),
+      GAME_OFF.inbox ? null : switchRow('inboxAfterMatch', 'Mark my inbox read after each match', '(decisions stay unread)', 'Your inbox will be marked read after each of your matches.', 'Inbox marking is off.'),
       switchRow('scorebook', 'Keep a scorebook of every result', "(in the mod's own storage; nothing in the game changes)", 'Every result is copied into the scorebook.', 'The scorebook is off: nothing more is copied.'));
     // Stay young: a switch and an age box. Switching it on (or changing the age while on) runs it once at once.
     const squadNow = () => {
@@ -2731,7 +2750,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
   installPreMatch(globalThis, BUILT_IN_CONFIG, storage);
   installSquadFirst(globalThis, BUILT_IN_CONFIG, storage);
   installBetweenMatches(globalThis, BUILT_IN_CONFIG, storage);
-  installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
+  if (!GAME_OFF.inbox) installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
+  logOff();
   installMatchExtras(globalThis, BUILT_IN_CONFIG, storage);
   installScorebook(globalThis, BUILT_IN_CONFIG, storage);
   const start = () => {
@@ -2739,7 +2759,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
     // Say once in the game's log when the match day extras could not be put into this game version.
     const note = () => { const st = globalThis.__wlfModStore; if (st && !matchExtrasAvailable(st)) console.warn("[wlf-mod] match day extras: not available (the game's match setup has changed after an update); everything else works"); };
     if (globalThis.__wlfModStore) note(); else setTimeout(note, 5000);
-    try {
+    if (!GAME_OFF.logos) try {
       installLogoPreview({ doc: document, win: window, enabled: () => loadSettings(storage, BUILT_IN_CONFIG).logoPreview,
         knownLogo: careerLogos(() => globalThis.__wlfModStore) });
     } catch (e) { console.warn('[wlf-mod] logo preview', e); }

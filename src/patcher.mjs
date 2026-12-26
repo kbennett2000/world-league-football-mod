@@ -416,39 +416,90 @@ export const MAIN_CHECKS = [
   ['logo picture check', 'data:image\\/(png|webp);base64,[A-Za-z0-9+/]+={0,2}$/', 'some'],
 ];
 
-/** Checks every anchor in the main script. Returns a list of problems (empty when all good). */
+// Which checks belong to a feature that can be left out by itself. Every other check is the core's (the match day hooks, the
+// pre-match boost and bless, the panel's editing, the match day extras, instant results, Stick to my tactic, Sim the next matches,
+// stay young and keep happy): a core check that fails keeps the whole mod out. A feature's check that fails leaves that feature
+// out, says so once in the game's log, and the panel says it is off because the game changed (wlf-mod.js GAME_OFF).
+export const FEATURES = {
+  inbox: 'Mark my inbox read after each match (and Make the decisions for me)',
+  logos: 'Logo preview',
+  injury: 'Team injure',
+  bulk: 'Bulk edit teams',
+  scorebook: "The scorebook's copy at the season change",
+};
+const FEATURE_CHECKS = {
+  inbox: ['inbox mark read action', 'inbox mark all read action', 'pre-walk stop', 'round slicing flag', 'shared career clock', 'pick-eleven letters',
+    'registration letters', 'euro registration letters', 'registration confirm', 'euro registration confirm', 'sign confirm', 'loan option decision',
+    'loan option actions', 'final contract renewal', 'accept renewal'],
+  logos: ['club crest box', 'club crest badge'],
+  injury: ['player injure action', 'injury names'],
+  bulk: ['club identity action', 'club standing action', 'club facilities action', 'club owner action', 'club rivals action', 'club logo action',
+    'club logo removal', 'club text limits', 'stadium capacity cap', 'club standing limits', 'club ultras limits', 'fan passion limits', 'facility names',
+    'facility top level', 'at most 6 rivals', 'logo size limit', 'logo picture check'],
+};
+/** The feature a check of MAIN_CHECKS belongs to, or null for the core. */
+export const featureOf = what => Object.keys(FEATURE_CHECKS).find(k => FEATURE_CHECKS[k].includes(what)) ?? null;
+
+function checkProblem([what, text, rule], src) {
+  const n = typeof text === 'string' ? countOf(src, text) : [...src.matchAll(text)].length;
+  return (rule === 'once' ? n !== 1 : n < 1)
+    ? `${what}: expected ${rule === 'once' ? 'exactly 1' : 'at least 1'} of ${JSON.stringify(String(typeof text === 'string' ? text : text.source).slice(0, 60))}, found ${n}` : null;
+}
+
+/** Checks the core's anchors in the main script. Returns a list of problems (empty when all good); any one keeps the mod out. */
 export function mainProblems(src) {
   const problems = [];
   if (src.includes(MARKER)) problems.push('the mod is already in this script');
-  for (const [what, text, rule] of MAIN_CHECKS) {
-    const n = typeof text === 'string' ? countOf(src, text) : [...src.matchAll(text)].length;
-    if (rule === 'once' ? n !== 1 : n < 1) problems.push(`${what}: expected ${rule === 'once' ? 'exactly 1' : 'at least 1'} of ${JSON.stringify(String(typeof text === 'string' ? text : text.source).slice(0, 60))}, found ${n}`);
+  for (const c of MAIN_CHECKS) {
+    const p = featureOf(c[0]) ? null : checkProblem(c, src);
+    if (p) problems.push(p);
   }
   if (!/[A-Za-z$_][\w$]*=2e9,/.test(src)) problems.push('money cap 2e9 not found');
-  const injury = injuryInsert(src);
-  if (injury.problem) problems.push(injury.problem);
+  const extras = matchExtrasProblem(src);
+  if (extras) problems.push(extras);
+  else { const ins = instantInsert(src); if (ins.problem) problems.push(ins.problem); }
   return problems;
 }
 
+/** The features this game leaves out, {feature: why}, from its main script and (when given) its editor script. */
+export function gameOff(src, editorSrc = null) {
+  const off = {};
+  for (const c of MAIN_CHECKS) {
+    const k = featureOf(c[0]), p = k && !off[k] ? checkProblem(c, src) : null;
+    if (p) off[k] = p;
+  }
+  const injury = injuryInsert(src);
+  if (!off.injury && injury.problem) off.injury = injury.problem;
+  if (!off.injury && editorSrc !== null && !editorSrc.includes('kind:"player.injure"')) off.injury = 'the editor screen has no player.injure';
+  const book = scorebookInsert(src);
+  if (book.problem) off.scorebook = book.problem;
+  return off;
+}
+
 /** The two insertions into the main script. Each anchor must occur exactly once. */
-export function patchMain(src) {
+export function patchMain(src, off = {}) {
   if (src.includes(MARKER)) refuse('main script already contains the mod');
   for (const [anchor] of REPLACEMENTS) if (countOf(src, anchor) !== 1) refuse(`main script: ${anchor} must occur exactly once`);
   if (countOf(src, STORE_ANCHOR) !== 1) refuse(`main script: ${STORE_ANCHOR} must occur exactly once`);
   let out = src;
   for (const [anchor, code] of REPLACEMENTS) out = out.replace(anchor, code);
   out = out.replace(STORE_ANCHOR, () => STORE_CODE + STORE_ANCHOR);
-  const injury = injuryInsert(out);
-  if (injury.problem) refuse(`main script: ${injury.problem}`);
-  out = out.slice(0, injury.at) + injury.code + out.slice(injury.at);
-  if (countOf(out, '__wlfModInjury=') !== 1) refuse('main script: patch did not apply as expected');
-  if (!scorebookInsert(src).problem) {
+  // Team injury is a feature of its own: without the game's injure check it is left out (gameOff says why), never refused.
+  if (!off.injury && !injuryInsert(src).problem) {
+    const injury = injuryInsert(out);
+    if (injury.problem) refuse(`main script: ${injury.problem}`);
+    out = out.slice(0, injury.at) + injury.code + out.slice(injury.at);
+    if (countOf(out, '__wlfModInjury=') !== 1) refuse('main script: patch did not apply as expected');
+  }
+  if (!off.scorebook && !scorebookInsert(src).problem) {
     const book = scorebookInsert(out);
     if (book.problem) refuse(`main script: ${book.problem}`);
     out = out.slice(0, book.at) + book.code + out.slice(book.at);
     out = out.replace(SEASON_ANCHOR, () => SEASON_CODE);
     if (countOf(out, SEASON_ORIGINAL) !== 2 || countOf(out, SEASON_CODE) !== 1 || countOf(out, '__wlfModCompName=') !== 1) refuse('main script: patch did not apply as expected');
   }
+  // The match day extras and instant results are core: the install refuses without them (mainProblems). This transform still
+  // leaves them out when their anchors are missing, so it can be tried on any script.
   if (!matchExtrasProblem(src)) {
     for (const [anchor, code] of MATCH_REPLACEMENTS) out = out.replace(anchor, code);
     for (const orig of MATCH_ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
@@ -529,6 +580,7 @@ export function panelSource() {
 // dist/assets/wlf-mod.js. Installs made by 1.0.0 have no such comment: they count as older than any version that has one.
 
 const CONFIG_RE = /\/\*WLF_MOD_CONFIG_START\*\/[\s\S]*?\/\*WLF_MOD_CONFIG_END\*\//;
+const OFF_RE = /\/\*WLF_MOD_OFF_START\*\/([\s\S]*?)\/\*WLF_MOD_OFF_END\*\//;
 const BUILD_RE = /^\/\* WLF_MOD_BUILD (\{[^\n]*?\}) \*\//;
 
 /** This program's (or this checkout's) mod version. */
@@ -545,7 +597,7 @@ let builtHere = null;
  */
 export function modBuild() {
   if (builtHere) return builtHere;
-  const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
+  const parts = [panelSource().replace(CONFIG_RE, 'CONFIG').replace(OFF_RE, 'OFF'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
     ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]), SEASON_ANCHOR, SEASON_CODE, COMP_NAME_RE.source, compNameCode('FN'),
     INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG,
     HOLIDAY_RE.source, SHOTS_RE.source, SHOTS_CODE, shotsFactor('S', 'I'), ...bannedEdit('static bannedMatchPlayed(a){const t=this.nextUserMatch();const i=Q(r,s);if(!', 'Q'), quickRunCode('Q'), instantTopCode('Q'), STICK_CODE];
@@ -609,11 +661,17 @@ export function sameConfig(a, b) {
   return !!a && !!b && canon(a) === canon(b);
 }
 
-export function buildPanel(config) {
+export function buildPanel(config, off = {}) {
   const src = panelSource();
-  if (!CONFIG_RE.test(src)) refuse('src/wlf-mod.js: config markers missing');
+  if (!CONFIG_RE.test(src) || !OFF_RE.test(src)) refuse('src/wlf-mod.js: config markers missing');
   return `/* WLF_MOD_BUILD ${JSON.stringify(modBuild())} */\n`
-    + src.replace(CONFIG_RE, () => `/*WLF_MOD_CONFIG_START*/${JSON.stringify(config)}/*WLF_MOD_CONFIG_END*/`);
+    + src.replace(CONFIG_RE, () => `/*WLF_MOD_CONFIG_START*/${JSON.stringify(config)}/*WLF_MOD_CONFIG_END*/`)
+      .replace(OFF_RE, () => `/*WLF_MOD_OFF_START*/${JSON.stringify(off).replace(/\*\//g, '* /')}/*WLF_MOD_OFF_END*/`);
+}
+/** The features an installed panel says are left out, {feature: why} ({} when none, or for a panel from before this rule). */
+export function panelOff(panelText) {
+  const m = String(panelText ?? '').match(OFF_RE);
+  try { const o = m ? JSON.parse(m[1]) : {}; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -883,16 +941,16 @@ async function applyFromBackup({ game, p, source = p.asar, config, header, exeOr
   if (problems.length) refuse(`the game's code is not what the mod expects (${candidates[0]}):\n  - ${problems.join('\n  - ')}`);
   const editor = fs.readdirSync(assets).filter(f => /^WorldEditor-.*\.js$/.test(f));
   const editorSrc = editor.length === 1 ? fs.readFileSync(path.join(assets, editor[0]), 'utf8') : '';
-  if (!editorSrc.includes('kind:"player.set"') || !editorSrc.includes('kind:"player.injure"')) refuse('editor screen (WorldEditor) not found as expected');
+  if (!editorSrc.includes('kind:"player.set"')) refuse('editor screen (WorldEditor) not found as expected');
+  const off = gameOff(mainSrc, editorSrc);
+  for (const [k, why] of Object.entries(off)) log(`${FEATURES[k]}: left out, the game changed (${why}); everything else installs`);
   if (fs.existsSync(path.join(assets, 'wlf-mod.js'))) refuse('dist/assets/wlf-mod.js already exists in the archive');
   const indexFile = path.join(src, 'dist', 'index.html');
-  fs.writeFileSync(mainFile, patchMain(mainSrc));
-  const extras = matchExtrasProblem(mainSrc);
-  log(extras ? `${extras} (everything else installs; the panel says they are not available)` : 'match day extras: hooks added (match setup and instant result)');
-  const book = scorebookInsert(mainSrc);
-  log(book.problem ? `${book.problem} (everything else installs; the book still copies on load and after each day)` : 'scorebook: season change copy added');
+  fs.writeFileSync(mainFile, patchMain(mainSrc, off));
+  log('match day extras, instant results and Stick to my tactic: hooks added');
+  if (!off.scorebook) log('scorebook: season change copy added');
   fs.writeFileSync(indexFile, patchIndex(fs.readFileSync(indexFile, 'utf8')));
-  fs.writeFileSync(path.join(assets, 'wlf-mod.js'), buildPanel(config));
+  fs.writeFileSync(path.join(assets, 'wlf-mod.js'), buildPanel(config, off));
   log(`patched ${path.relative(src, mainFile)}, dist/index.html; added dist/assets/wlf-mod.js`);
   // 4. Repack and check the new archive completely.
   const stagedAsar = path.join(out, 'app.asar');
@@ -1001,8 +1059,8 @@ export async function verify({ game, quiet = false, expect = null }) {
   if (countOf(main, ADVANCE_CODE) !== 1) refuse('verify: the calendar advance trigger is not this build\'s');
   if (countOf(main, SETTLE_CODE) !== 1) refuse('verify: the career load trigger is not this build\'s');
   if (countOf(main, AFTER_MATCH_CODE) !== 1) refuse('verify: the after-match step is not this build\'s');
-  if (countOf(main, '__wlfModInjury=') !== 1) refuse('verify: the injury line is missing');
   const panel = readArchiveFile(p.asar, 'dist/assets/wlf-mod.js', hdr);
+  if (!panelOff(panel).injury && countOf(main, '__wlfModInjury=') !== 1) refuse('verify: the injury line is missing');
   if (!panel || !panel.toString('utf8').includes('installPreMatch(globalThis')) refuse('verify: the panel does not register the pre-match bless');
   const build = installedBuild(p.asar, hdr);
   if (compareBuild(build) !== 'same') refuse(`verify: the mod in the game is ${describeBuild(build)}${build ? ` (${build.code})` : ''}, not this one (version ${modBuild().version}, ${modBuild().code})`);

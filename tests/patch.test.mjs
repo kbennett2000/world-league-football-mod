@@ -464,13 +464,16 @@ test('team injury: the patch hands the panel the game\'s own list, longest time 
   assert.equal(at.code, 'globalThis.__wlfModInjury={kinds:()=>K,maxDays:()=>M,label:k=>w("health.kind."+k)};');
   // the list and the limit are read from the check itself, so a renamed list or a new limit follows the game
   assert.match(P.injuryInsert(STUB.replace('M=210', 'M=365').replace('Y(a.days,[1,M])', 'Y(a.days,[1,Q])').replace('M=365', 'Q=365')).code, /maxDays:\(\)=>Q/);
-  // missing or changed: listed as a problem, and patchMain refuses
+  // missing or changed: team injury is left out by itself (gameOff says why); it is no reason to refuse the install
   for (const broken of [STUB.replace('K.includes(a.injury)', 'K.has(a.injury)'), STUB.replace('function w(e,a,t=L)', 'function w(e,a)'), STUB.replace('function inj(e,a,t)', 'function inj(e,a,t,o)')]) {
-    assert.ok(P.mainProblems(broken).some(p => p.startsWith('team injury:')));
-    assert.throws(() => P.patchMain(broken), P.Refusal);
+    assert.ok(P.gameOff(broken).injury && P.injuryInsert(broken).problem.startsWith('team injury:'));
+    assert.ok(!P.mainProblems(broken).some(p => p.startsWith('team injury:')));
+    const out = P.patchMain(broken);
+    assert.ok(!out.includes('__wlfModInjury=') && out.includes(P.HOOK_CODE));
   }
   const twice = STUB.replace('function Y(', 'function inj2(e,a,t){return K.includes(a.injury)?Y(a.days,[1,M])?1:2:3}function Y(');
-  assert.ok(P.mainProblems(twice).some(p => p === 'team injury: expected exactly 1 player.injure check, found 2'));
+  assert.ok(P.gameOff(twice).injury);
+  assert.equal(P.injuryInsert(twice).problem, 'team injury: expected exactly 1 player.injure check, found 2');
 });
 
 test('patchIndex adds the panel once', () => {
@@ -550,13 +553,13 @@ test('match day extras: an error in the extras is logged and the match plays the
   assert.match(seen[0], /^\[wlf-mod\] match day extras: error Error: boom/);
 });
 
-test('match day extras are optional: a missing or doubled anchor leaves them out and the rest of the mod still goes in', () => {
+test('match day extras are core: a missing or doubled anchor keeps the mod out of the game (patchMain itself leaves them out)', () => {
   for (const broken of [STUB_X.replace('static runEngine(a,t,o){', 'static runEngine(a,t){'), STUB_X.replace('static liveMatchSetup(){', 'static liveMatchSetupX(){'), STUB, STUB_X.replace('static slicing=!1;', 'static liveMatchSetup(){return null}static slicing=!1;')]) {
     assert.match(P.matchExtrasProblem(broken), /^match day extras left out: expected exactly 1 of/);
     const out = P.patchMain(broken);
     assert.ok(!out.includes('__wlfModOrigRunEngine') && !out.includes('__wlfModOrigLiveMatchSetup'));
     assert.ok(out.includes(P.HOOK_CODE) && out.includes(P.AFTER_MATCH_CODE) && out.includes(P.STORE_CODE), 'the rest of the mod is patched as before');
-    assert.deepEqual(P.mainProblems(broken), P.mainProblems(STUB), 'they add no reason to refuse the install');
+    assert.ok(P.mainProblems(broken).some(p => p.startsWith('match day extras left out: ')), 'the install refuses');
   }
 });
 
