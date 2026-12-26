@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"stickToTactic":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -593,13 +593,59 @@ export function matchExtras(store, fixture, input, settings, config = BUILT_IN_C
 /** Registers __wlfModMatchExtras for the patched game. One log line per match (per fixture and way it is played). */
 export function installMatchExtras(target, config = BUILT_IN_CONFIG, storage = null) {
   const logged = new Set();
+  const say = (key, line) => { if (!logged.has(key)) { logged.add(key); try { console.info(line); } catch { /* no console */ } } };
   target.__wlfModMatchExtras = (store, fixture, input, how) => {
-    const r = matchExtras(store, fixture, input, loadSettings(storage, config), config);
-    if (!r) return undefined;
-    const key = `${fixture?.id}:${how}`;
-    if (!logged.has(key)) { logged.add(key); try { console.info(`[wlf-mod] match day extras [${how}] ${r.line}`); } catch { /* no console */ } }
-    return r.input ?? undefined;
+    const settings = loadSettings(storage, config);
+    const r = matchExtras(store, fixture, input, settings, config);
+    if (r) say(`${fixture?.id}:${how}`, `[wlf-mod] match day extras [${how}] ${r.line}`);
+    const stuck = stickTactic(store, fixture, r?.input ?? input, settings);
+    if (stuck) { say(`${fixture?.id}:${how}:stick`, `[wlf-mod] stick to my tactic [${how}] ${fixture.id}: his own tactic changes only`); return stuck; }
+    return r?.input ?? undefined;
   };
+  target.__wlfModInstant = (store, input) => {
+    const plan = instantPlan(store, input, loadSettings(storage, config));
+    if (plan) plan.done = (result, ms) => { try { console.info(`[wlf-mod] instant result: ${result?.score?.[0]}-${result?.score?.[1]} in ${ms} ms${plan.mine === null ? '' : ` (shots: his side x${plan.mine}, the other x${plan.theirs})`}${plan.input[plan.side].wlfStick ? ', his tactic kept' : ''}`); } catch { /* no console */ } };
+    return plan ?? undefined;
+  };
+}
+
+// Stick to my tactic (FINDINGS 15): the engine refuses every tactic change it makes by itself (the assistant's game management by
+// score and minute, the answer to a red card, the pre-set automatic tactics) for a side whose match setup carries wlfStick. Changes
+// he makes himself during the match go through and then stick. Only his club's side is marked; the other club's own changes stay.
+const sideOf = (store, input) => {
+  const me = store?.state?.userTeamId;
+  return !me || !input?.home || !input?.away ? null : input.home.id === me ? 'home' : input.away.id === me ? 'away' : null;
+};
+/** A copy of the match setup with his side marked to keep his tactic, or null (switch off, not his match, shared career). */
+export function stickTactic(store, fixture, input, settings) {
+  if (settings?.stickToTactic !== true || store?.sharedClock || !input?.home || !input?.away) return null;
+  const me = store?.state?.userTeamId;
+  const mine = fixture ? (fixture.homeTeamId === me ? 'home' : fixture.awayTeamId === me ? 'away' : null) : sideOf(store, input);
+  if (!mine) return null;
+  return { ...input, [mine]: { ...input[mine], wlfStick: true } };
+}
+
+// Instant results (FINDINGS 15): the Instant result button, holiday and a touchline ban play his match without the screen, which the
+// game does with its quick engine. That engine slows a side's shots once it is three goals up and squeezes the gap between the
+// teams, so the extras barely show there. With a match day extra on, each side's shot rate gets its own strength (wlfShots, in
+// place of the slowing down): his side's from Run up the score, the other side's from Weaken and Curse. With every extra off the
+// game's quick engine plays as it is (with his side on "stick to plan" when Stick to my tactic is on).
+export const INSTANT_SHOTS = { runUp: { off: 1, low: 3, medium: 6, high: 12 }, weaken: { off: 1, low: 0.6, medium: 0.3, high: 0.1 }, curse: 0.5 };
+/** How to play a match of his without the screen: {input, mine, theirs}, or null for the game's own quick engine as it is. */
+export function instantPlan(store, input, settings) {
+  const mine = sideOf(store, input);
+  if (!mine || store?.sharedClock) return null;
+  const runUp = LEVELS.includes(settings?.runUpTheScore) ? settings.runUpTheScore : 'off';
+  const weaken = LEVELS.includes(settings?.weakenOpponent) ? settings.weakenOpponent : 'off';
+  const curse = settings?.curseOpponent === true, stick = settings?.stickToTactic === true;
+  const extras = runUp !== 'off' || weaken !== 'off' || curse;
+  if (!extras && !stick) return null;
+  const theirs = mine === 'home' ? 'away' : 'home';
+  const shots = [INSTANT_SHOTS.runUp[runUp], INSTANT_SHOTS.weaken[weaken] * (curse ? INSTANT_SHOTS.curse : 1)];
+  const out = { ...input, [mine]: { ...input[mine] }, [theirs]: { ...input[theirs] } };
+  if (extras) { out[mine].wlfShots = shots[0]; out[theirs].wlfShots = shots[1]; }
+  if (stick) { out[mine].wlfStick = true; out[mine].quickPlan = 'STICK'; }
+  return { input: out, mine: extras ? shots[0] : null, theirs: extras ? shots[1] : null, side: mine };
 }
 
 /** Whether the game has the match day extras hooks (they are left out when the game's match setup has changed). */
@@ -1351,6 +1397,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
   settings.stayYoung = config.stayYoung === true;
   settings.stayYoungAge = validStayYoungAge(config.stayYoungAge) ? config.stayYoungAge : 25;
   settings.keepHappy = config.keepHappy === true;
+  settings.stickToTactic = config.stickToTactic === true;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -1365,6 +1412,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
       if (typeof saved?.stayYoung === 'boolean') settings.stayYoung = saved.stayYoung;
       if (validStayYoungAge(saved?.stayYoungAge)) settings.stayYoungAge = saved.stayYoungAge;
       if (typeof saved?.keepHappy === 'boolean') settings.keepHappy = saved.keepHappy;
+      if (typeof saved?.stickToTactic === 'boolean') settings.stickToTactic = saved.stickToTactic;
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -1385,7 +1433,7 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validStayYoungAge(n)) return { ok: false, error: `The age must be a whole number from ${STAY_YOUNG_AGES[0]} to ${STAY_YOUNG_AGES[1]}.` };
     clean = n;
-  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung' || key === 'keepHappy') {
+  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung' || key === 'keepHappy' || key === 'stickToTactic') {
     if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
     clean = value;
   } else if (LEVEL_SETTINGS.includes(key)) {
@@ -2110,7 +2158,8 @@ function mountPanel(config) {
     root.append(
       choice('runUpTheScore', 'Run up the score', 'Your team plays your matches with extra team spirit, so it scores more goals.', LEVELS, cap),
       choice('weakenOpponent', "Weaken the team I'm playing", 'The club you play has lower team spirit, in that match only.', LEVELS, cap),
-      choice('curseOpponent', "Curse the team I'm playing, for that match only", "Every player of the club you play plays that match with the curse's lowest stats; the real players are not changed or renamed.", [false, true], v => (v ? 'On' : 'Off')));
+      choice('curseOpponent', "Curse the team I'm playing, for that match only", "Every player of the club you play plays that match with the curse's lowest stats; the real players are not changed or renamed.", [false, true], v => (v ? 'On' : 'Off')),
+      choice('stickToTactic', 'Stick to my tactic all match', 'Your team keeps the tactic you picked for the whole match, whatever the score; only a change you make yourself replaces it.', [false, true], v => (v ? 'On' : 'Off')));
 
     // Settings
     root.append(h('h3', {}, 'Settings'));

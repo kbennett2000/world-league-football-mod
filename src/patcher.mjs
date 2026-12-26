@@ -240,6 +240,51 @@ export const SETUP_CODE = 'static liveMatchSetup(...a){const r=this.__wlfModOrig
   + 'static __wlfModOrigLiveMatchSetup(){';
 export const MATCH_REPLACEMENTS = [[ENGINE_ANCHOR, () => ENGINE_CODE], [SETUP_ANCHOR, () => SETUP_CODE]];
 export const MATCH_ORIGINALS = ['__wlfModOrigRunEngine', '__wlfModOrigLiveMatchSetup'];
+// Instant results and Stick to my tactic (docs/developers/FINDINGS.md section 15). Three ways give his match a result without the
+// match screen, and all three play the game's QUICK engine, which squeezes the gap between the two teams and slows a side's shots once
+// it leads by three: the Instant result button (the match screen calls the main script's quick engine through one export), holiday
+// (holidayWalk) and a touchline ban (bannedMatchPlayed, which builds its own match setup, so the extras never reached it). The quick
+// sim on the match screen plays the full engine, which takes about a minute of computing and so can't stand in for an instant result.
+// Each of the three is pointed at one store method, __wlfModQuickRun, which asks wlf-mod.js (globalThis.__wlfModInstant) for the match
+// setup to play: with a match day extra on, each side carries wlfShots, which the quick engine then uses for that side's shot rate in
+// place of its slowing down when far ahead; with every extra off the setup is the game's own and the engine runs as it is. The full
+// engine's tactic changes that the manager doesn't make himself (his assistant's game management, the answer to a red card, his
+// pre-set automatic tactics) all go through one engine method with a source other than "manager"; for a side whose match setup carries
+// wlfStick they are refused. Optional, like the extras, and only with them: when an anchor is missing all of it is left out.
+const ID = '[A-Za-z_$][\\w$]*';
+export const NO_SCREEN_ANCHOR = 'static playMatchWithoutScreen(){';
+export const HOLIDAY_RE = new RegExp(`this\\.completeLiveMatch\\(c\\.fixture\\.id,(${ID})\\(u,c\\.resume\\),!1\\)`, 'g');
+export const SHOTS_ANCHOR = ',Ot=ct>=3?Math.pow(.84,ct-2):1;return J*Ot*';
+export const SHOTS_CODE = ',Ot=typeof u[Fe].input.wlfShots=="number"?u[Fe].input.wlfShots:ct>=3?Math.pow(.84,ct-2):1;return J*Ot*';
+export const STICK_ANCHOR = 'setTactics(a,t,o=!0,n="manager"){';
+export const STICK_CODE = STICK_ANCHOR + 'if(n!=="manager"&&this.input&&this.input[a?"away":"home"]?.wlfStick)return!1;';
+export const quickRunCode = quick => 'static __wlfModQuickRun(i,r){let f=null;try{const x=globalThis.__wlfModInstant;if(typeof x=="function")f=x(this,i)}'
+  + 'catch(e){try{console.warn("[wlf-mod] instant result: error "+String(e&&e.stack||e).slice(0,300))}catch{}}'
+  + `const w=Date.now(),o=${quick}(f&&f.input||i,r);try{f&&f.done&&f.done(o,Date.now()-w)}catch{}return o}`;
+export const instantTopCode = quick => `function __wlfModInstantRun(i,r){const s=globalThis.__wlfModStore;return s&&typeof s.__wlfModQuickRun=="function"?s.__wlfModQuickRun(i,r):${quick}(i,r)}`;
+/** The edits for instant results and Stick to my tactic, or {problem}. The quick engine's name is read from the game's holiday code;
+ *  every anchor must be there exactly once. */
+export function instantInsert(src) {
+  const hol = [...src.matchAll(HOLIDAY_RE)];
+  if (hol.length !== 1) return { problem: `instant results left out: expected exactly 1 holiday match, found ${hol.length}` };
+  const quick = hol[0][1], banned = `const s=${quick}(r,i);if(!`, exportAt = src.lastIndexOf('export{');
+  const exp = exportAt < 0 ? [] : [...src.slice(exportAt).matchAll(new RegExp(`[{,]${quick.replace(/\$/g, '\\$')} as (${ID})(?=[,}])`, 'g'))];
+  const n = [NO_SCREEN_ANCHOR, banned, SHOTS_ANCHOR, STICK_ANCHOR, 'export{'].map(a => [a, countOf(src, a)]).filter(([, k]) => k !== 1);
+  if (n.length) return { problem: `instant results left out: ${n.map(([a, k]) => `expected exactly 1 of ${JSON.stringify(a)}, found ${k}`).join('; ')}` };
+  if (exp.length !== 1) return { problem: `instant results left out: expected the quick engine exported exactly once, found ${exp.length}` };
+  return {
+    quick, alias: exp[0][1],
+    edits: [
+      [NO_SCREEN_ANCHOR, quickRunCode(quick) + NO_SCREEN_ANCHOR],
+      [hol[0][0], 'this.completeLiveMatch(c.fixture.id,this.__wlfModQuickRun(u,c.resume),!1)'],
+      [banned, 'r=this.__wlfModExtras(t,r,"banned");const s=this.__wlfModQuickRun(r,i);if(!'],
+      [SHOTS_ANCHOR, SHOTS_CODE],
+      [STICK_ANCHOR, STICK_CODE],
+      [`${exp[0][0][0]}${quick} as ${exp[0][1]}`, `${exp[0][0][0]}__wlfModInstantRun as ${exp[0][1]}`],
+      ['export{', instantTopCode(quick) + 'export{'],
+    ],
+  };
+}
 /** Why the match day extras can't go into this main script, or null when both anchors are there exactly once. */
 export function matchExtrasProblem(src) {
   const bad = MATCH_REPLACEMENTS.map(([a]) => [a, countOf(src, a)]).filter(([, n]) => n !== 1);
@@ -249,7 +294,6 @@ export function matchExtrasProblem(src) {
 // translated injury names, as the editor's player.injure action checks them. The action's function is found by its shape, which
 // names the list and the limit it checks; the game's translator by the start of its body. A line placed just before the action's
 // function (top level of the main script) hands the panel getters for them, so the panel always offers what the game accepts.
-const ID = '[A-Za-z_$][\\w$]*';
 export const INJURY_RE = new RegExp(`(?<=[;}])function ${ID}\\(e,a,t\\)\\{return (${ID})\\.includes\\(a\\.injury\\)\\?${ID}\\(a\\.days,\\[1,(${ID})\\]\\)`, 'g');
 export const TRANSLATE_RE = new RegExp(`(?<=[;}])function (${ID})\\(e,a,t=${ID}\\)\\{const o=${ID}\\(t\\),n=t==="tr"\\?`, 'g');
 export const injuryCode = (list, max, tr) => `globalThis.__wlfModInjury={kinds:()=>${list},maxDays:()=>${max},label:k=>${tr}("health.kind."+k)};`;
@@ -374,6 +418,12 @@ export function patchMain(src) {
     for (const [anchor, code] of MATCH_REPLACEMENTS) out = out.replace(anchor, code);
     for (const orig of MATCH_ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
     for (const [, code] of MATCH_REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
+    if (!instantInsert(src).problem) {
+      const ins = instantInsert(out);
+      if (ins.problem) refuse(`main script: ${ins.problem}`);
+      for (const [from, to] of ins.edits) { if (countOf(out, from) !== 1) refuse('main script: patch did not apply as expected'); out = out.replace(from, () => to); }
+      if (countOf(out, '__wlfModQuickRun(') !== 4 || countOf(out, '__wlfModInstantRun') !== 2 || countOf(out, STICK_CODE) !== 1 || countOf(out, SHOTS_CODE) !== 1) refuse('main script: patch did not apply as expected');
+    }
   }
   for (const orig of ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
   for (const [, code] of REPLACEMENTS) if (countOf(out, code()) !== 1) refuse('main script: patch did not apply as expected');
@@ -398,7 +448,7 @@ export const DEFAULT_RUN_UP = { low: 1.5, medium: 2.5, high: 4 };
 export const DEFAULT_WEAKEN = { low: 0.8, medium: 0.6, high: 0.4 };
 export const STAY_YOUNG_AGES = [18, 40];
 export const LATER_SWITCHES = { logoPreview: true, inboxAfterMatch: true, runUpTheScore: 'off', weakenOpponent: 'off', curseOpponent: false,
-  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25, keepHappy: false, scorebook: true };
+  runUpStrength: DEFAULT_RUN_UP, weakenStrength: DEFAULT_WEAKEN, stayYoung: false, stayYoungAge: 25, keepHappy: false, scorebook: true, stickToTactic: false };
 
 export function loadConfig(file) {
   let cfg;
@@ -408,7 +458,7 @@ export function loadConfig(file) {
   for (const [k, v] of Object.entries(LATER_SWITCHES)) if (cfg && typeof cfg === 'object' && !(k in cfg)) cfg[k] = structuredClone(v);
   const want = { curseLastName: 'string', blessLastName: 'string', blessAggression: 'number', curseAggression: 'number', includeReputation: 'boolean', cachingTarget: 'number', hotkey: 'string', preMatchBless: 'boolean', logoPreview: 'boolean', inboxAfterMatch: 'boolean',
     runUpTheScore: 'string', weakenOpponent: 'string', curseOpponent: 'boolean', runUpStrength: 'object', weakenStrength: 'object',
-    stayYoung: 'boolean', stayYoungAge: 'number', keepHappy: 'boolean', scorebook: 'boolean' };
+    stayYoung: 'boolean', stayYoungAge: 'number', keepHappy: 'boolean', scorebook: 'boolean', stickToTactic: 'boolean' };
   for (const [k, t] of Object.entries(want)) if (typeof cfg[k] !== t) refuse(`config: "${k}" must be a ${t}`);
   for (const k of Object.keys(cfg)) if (!(k in want)) refuse(`config: unknown setting "${k}"`);
   for (const k of ['curseLastName', 'blessLastName']) {

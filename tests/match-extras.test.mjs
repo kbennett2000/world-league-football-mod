@@ -102,3 +102,42 @@ test('the game check: the extras are available only when both hooks are in the g
   assert.equal(mod.matchExtrasAvailable({ __wlfModOrigRunEngine() {} }), false);
   assert.equal(mod.matchExtrasAvailable(null), false);
 });
+
+// Instant results and Stick to my tactic (FINDINGS 15).
+const memory = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+test('instant results: with an extra on, each side gets its own shot strength; all off, the game\'s own setup', () => {
+  const input = { seed: 3, home: side('ai'), away: side('me') };
+  const before = JSON.stringify(input);
+  assert.equal(mod.instantPlan(store(), input, mod.loadSettings(null, CONFIG)), null, 'all off: the quick engine plays as it is');
+  assert.equal(mod.instantPlan(store(), { home: side('x'), away: side('ai') }, ALL), null, 'not his match');
+  assert.equal(mod.instantPlan(store({ sharedClock: true }), input, ALL), null, 'shared career');
+  const p = mod.instantPlan(store(), input, ALL);
+  assert.deepEqual([p.input.away.wlfShots, p.input.home.wlfShots, p.side], [12, 0.05, 'away'], 'run up high x12; weaken high x0.1, curse halves it');
+  assert.equal(JSON.stringify(input), before, 'the setup handed in is untouched');
+  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l }).input.away.wlfShots), [3, 6]);
+  assert.equal(mod.instantPlan(store(), input, { curseOpponent: true }).input.home.wlfShots, 0.5);
+  const st = mod.instantPlan(store(), input, { stickToTactic: true });
+  assert.deepEqual([st.input.away.wlfStick, st.input.away.quickPlan, 'wlfShots' in st.input.away, 'wlfStick' in st.input.home], [true, 'STICK', false, false], 'stick only: his side on stick to plan, no strengths');
+});
+test('stick to my tactic: only his side is marked, only when the switch is on; installed hook marks the live setup', () => {
+  const input = { home: side('me'), away: side('ai') }, fx = { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' };
+  assert.equal(mod.stickTactic(store(), fx, input, mod.loadSettings(null, CONFIG)), null, 'off by default');
+  const s = mod.stickTactic(store(), fx, input, { stickToTactic: true });
+  assert.deepEqual([s.home.wlfStick, s.away.wlfStick, input.home.wlfStick], [true, undefined, undefined]);
+  assert.equal(mod.stickTactic(store(), { id: 'g', homeTeamId: 'x', awayTeamId: 'ai' }, input, { stickToTactic: true }), null, 'not his match');
+  const t = {}, storage = memory(), lines = [], info = console.info; console.info = l => lines.push(l);
+  try {
+    mod.installMatchExtras(t, CONFIG, storage);
+    assert.equal(t.__wlfModMatchExtras(store(), fx, input, 'live'), undefined, 'nothing on: the game\'s own setup');
+    assert.equal(t.__wlfModInstant(store(), input), undefined);
+    mod.saveSetting(storage, 'stickToTactic', true, CONFIG); mod.saveSetting(storage, 'runUpTheScore', 'high', CONFIG);
+    const live = t.__wlfModMatchExtras(store(), fx, input, 'live');
+    assert.equal(live.home.wlfStick, true); assert.ok(live.home.spirit > input.home.spirit, 'extras and stick together');
+    const plan = t.__wlfModInstant(store(), input);
+    plan.done({ score: [31, 0] }, 4);
+  } finally { console.info = info; }
+  assert.ok(lines.some(l => l === '[wlf-mod] stick to my tactic [live] f: his own tactic changes only'));
+  assert.ok(lines.some(l => l === '[wlf-mod] instant result: 31-0 in 4 ms (shots: his side x12, the other x1), his tactic kept'), lines.join(' | '));
+  assert.equal(mod.loadSettings(null, CONFIG).stickToTactic, false);
+  assert.equal(mod.saveSetting(storage, 'stickToTactic', 'yes', CONFIG).ok, false);
+});

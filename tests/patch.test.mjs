@@ -636,3 +636,50 @@ test('scorebook pieces are optional: without the season change or the competitio
   }
   assert.equal(P.scorebookInsert(BOOK_STUB).problem, undefined);
 });
+
+// Instant results and Stick to my tactic (FINDINGS 15): the pieces as the game writes them, around the match day extras stub.
+const INSTANT_BITS = 'static playMatchWithoutScreen(){return!1}'
+  + 'static holidayStep(c,u){this.completeLiveMatch(c.fixture.id,gq(u,c.resume),!1)}'
+  + 'static bannedStep(t,r,i){const s=gq(r,i);if(!s)throw 1;return s}';
+const ENGINE_BITS = 'function shots(u,Fe,J){const ct=u[Fe].score-u[1-Fe].score,Ot=ct>=3?Math.pow(.84,ct-2):1;return J*Ot*1}'
+  + 'class E{setTactics(a,t,o=!0,n="manager"){return!0}}';
+const withInstant = src => `${ENGINE_BITS};const X=${src.replace('static slicing=!1;', () => INSTANT_BITS + 'static slicing=!1;')};function gq(i,r){return i}export{gq as ru,X as S};`;
+test('instant results: one store method plays all three no-screen paths, the export the match screen calls goes through it, and the tactic guard goes in; fails closed', () => {
+  const src = withInstant(STUB_X), ins = P.instantInsert(src);
+  assert.deepEqual([ins.problem, ins.quick, ins.alias], [undefined, 'gq', 'ru']);
+  const out = P.patchMain(src);
+  for (const want of ['this.completeLiveMatch(c.fixture.id,this.__wlfModQuickRun(u,c.resume),!1)', 'r=this.__wlfModExtras(t,r,"banned");const s=this.__wlfModQuickRun(r,i);',
+    P.SHOTS_CODE, P.STICK_CODE, '__wlfModInstantRun as ru', P.instantTopCode('gq') + 'export{', P.quickRunCode('gq') + P.NO_SCREEN_ANCHOR]) assert.ok(out.includes(want), want);
+  for (const broken of [src.replace(P.SHOTS_ANCHOR, ',Ot=1;return J*Ot*'), src.replace(P.STICK_ANCHOR, 'setTactics(a,t){'), src.replace('gq as ru', 'gq as ru,gq as rv'), src.replace('gq(u,c.resume)', 'gz(u,c.resume)'), STUB_X]) {
+    assert.match(P.instantInsert(broken).problem, /^instant results left out: /);
+    const o = P.patchMain(broken);
+    assert.ok(!o.includes('__wlfModQuickRun') && !o.includes('wlfStick') && !o.includes('wlfShots'), 'all of it left out together');
+    assert.ok(o.includes(P.ENGINE_CODE) && o.includes(P.SETUP_CODE), 'the extras still go in');
+  }
+});
+test('instant results: the store method plays the setup the panel gives, or the game\'s own; an error never stops the match', () => {
+  const runs = [];
+  const S = new Function('gq', `return (class S{${P.quickRunCode('gq')}})`)((i, r) => (runs.push([i, r]), { score: [1, 0] }));
+  const input = { home: {}, away: {} }, changed = { home: { wlfShots: 12 }, away: { wlfShots: 0.05 } };
+  delete globalThis.__wlfModInstant;
+  S.__wlfModQuickRun(input, 'res');
+  const done = [];
+  globalThis.__wlfModInstant = (store, i) => (store === S && i === input ? { input: changed, done: (o, ms) => done.push([o.score.join('-'), typeof ms]) } : undefined);
+  S.__wlfModQuickRun(input);
+  globalThis.__wlfModInstant = () => undefined;
+  S.__wlfModQuickRun(input);
+  globalThis.__wlfModInstant = () => { throw new Error('boom'); };
+  const warn = console.warn, seen = []; console.warn = m => seen.push(m);
+  try { S.__wlfModQuickRun(input); } finally { console.warn = warn; delete globalThis.__wlfModInstant; }
+  assert.deepEqual(runs.map(([i, r]) => [i === input ? 'own' : i === changed ? 'changed' : '?', r]), [['own', 'res'], ['changed', undefined], ['own', undefined], ['own', undefined]]);
+  assert.deepEqual(done, [['1-0', 'number']]);
+  assert.match(seen[0], /^\[wlf-mod\] instant result: error Error: boom/);
+});
+test('stick to my tactic: the engine refuses changes it makes by itself for a marked side; his own changes and the other side\'s go through', () => {
+  const E = new Function(`return (class E{constructor(i){this.input=i;this.done=[]}${P.STICK_CODE}this.done.push([a,t.mentality,n]);return!0}})`)();
+  const e = new E({ home: { wlfStick: true }, away: {} });
+  const r = [e.setTactics(0, { mentality: 'DEFENSIVE' }, !0, 'assistant'), e.setTactics(0, { mentality: 'ATTACKING' }), e.setTactics(1, { mentality: 'DEFENSIVE' }, !0, 'assistant')];
+  assert.deepEqual(r, [false, true, true]);
+  assert.deepEqual(e.done, [[0, 'ATTACKING', 'manager'], [1, 'DEFENSIVE', 'assistant']]);
+  assert.equal(new E({ home: {}, away: {} }).setTactics(0, { mentality: 'DEFENSIVE' }, !0, 'assistant'), true, 'unmarked: as the game');
+});

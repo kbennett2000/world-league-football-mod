@@ -101,6 +101,11 @@ With everything on high, expect scores like 30-0. To change how strong low, medi
 If the panel says "Match day extras aren't available", a game update has changed the part of the game they need; everything else
 still works.
 
+Coming in the next version: with any of the three on, the game's **Instant result** (and holiday and a touchline ban) give the
+same kind of score as a quick sim, in a split second. A fourth row, **Stick to my tactic all match**, keeps the tactic you picked
+for the whole match: your assistant no longer switches it to defending when you are well ahead. Only a change you make yourself
+replaces it.
+
 ## Stay young (coming in the next version)
 
 Not in the 1.1.0 download yet. Under **Settings**, tick **Stay young: keep my players at age** and type the age in the box next to

@@ -427,9 +427,14 @@ async function main() {
   const panel = fs.readFileSync(path.join(chk, 'wlf-mod.mjs'), 'utf8');
   let undone = patchedMain.replace(P.STORE_CODE, '').replace(injuryLine, '').replace(bookLine, '');
   const wrapped = [...P.REPLACEMENTS, ...P.MATCH_REPLACEMENTS, [P.SEASON_ANCHOR, () => P.SEASON_CODE]];
+  const instant = P.instantInsert(origMain);
+  for (const [from, to] of [...instant.edits].reverse()) undone = undone.replace(to, () => from);
   for (const [anchor, code] of wrapped) undone = undone.replace(code(), () => anchor);
   check(patchedMain.length - origMain.length === wrapped.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length + bookLine.length)
-    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line, the competition name line and the seven wrapped functions (prepare, advance, load, after match, match setup, instant result, season change)');
+    + instant.edits.reduce((n, [from, to]) => n + to.length - from.length, 0)
+    && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line, the competition name line, the seven wrapped functions (prepare, advance, load, after match, match setup, instant result, season change) and the instant result and tactic edits');
+  check(!instant.problem && instant.quick === 'gb' && instant.edits.every(([, to]) => patchedMain.includes(to)) && panel.includes('instantPlan(') && panel.includes('stickTactic('),
+    '(2) instant results and Stick to my tactic: the quick engine (holiday, touchline ban, the match screen\'s Instant result) goes through the mod, the shot strengths and the tactic guard are in the game', `${instant.quick} exported as ${instant.alias}`);
   check(P.scorebookInsert(origMain).problem === undefined && /^globalThis\.__wlfModCompName=k=>[\w$]+\(String\(k\)\);$/.test(bookLine) && patchedMain.includes(P.SEASON_CODE)
     && P.ADVANCE_CODE.includes('__wlfModScorebook') && P.SETTLE_CODE.includes('__wlfModScorebook') && panel.includes('installScorebook(globalThis'),
   '(2) scorebook: the season change wrapper and the competition names are in the game, load and advance tell the book, and the shipped panel registers it', bookLine);
