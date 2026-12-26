@@ -264,3 +264,90 @@ test('keep miserable on his own club wins over Keep everyone happy and the match
   try { t.__wlfModPreMatch(store, { id: 'f' }); } finally { console.info = info; }
   assert.ok(players.me.every(p => p.morale === 10 && p.unsettled), 'back to the lowest after the morale step');
 });
+
+// Between matches: the same squad steps (not the bless, heal, bans or energy) once the calendar has stopped moving.
+function betweenCareer(extra = {}) {
+  const players = [{ id: 'a', name: 'Moody', age: 26, unsettled: true, morale: 55 }, { id: 'b', name: 'Fine', age: 22, morale: 70 }];
+  const sent = [];
+  const store = {
+    state: { careerSeed: 7, userTeamId: 'me', teams: [{ id: 'me', name: 'Us' }], playersMap: { me: players } },
+    liveEditStatus: () => ({ block: null }), notified: 0, notify() { this.notified++; },
+    liveEdit(a) {
+      sent.push(a.kind + (a.deed ? ':' + a.deed : '') + (a.id && a.kind.startsWith('player') ? ':' + a.id : ''));
+      const p = players.find(q => q.id === a.id);
+      if (a.kind === 'player.settle') { if (!p.unsettled) return { success: false, key: 'ledit.player.error.settled' }; p.unsettled = false; return { success: true }; }
+      if (a.kind === 'player.set') { p.age = a.age ?? p.age; if (a.morale) p.morale = a.morale; return { success: true }; }
+      if (a.kind === 'club.squad' && a.deed === 'morale') {
+        const low = players.filter(q => q.morale < (q.unsettled ? 59 : 100));
+        if (!low.length) return { success: false, key: 'ledit.club.error.squad.morale' };
+        for (const q of low) q.morale = q.unsettled ? 59 : 100; return { success: true };
+      }
+      return { success: false, key: 'ledit.error.unknown' };
+    },
+    ...extra,
+  };
+  return { store, players, sent };
+}
+const bothOn = () => { const st = happyOn(); mod.saveSetting(st, 'stayYoung', true, CONFIG); return st; };
+
+test('between matches: keep happy, its morale step and stay young run on any day; one line, and nothing at all the second time', () => {
+  const { store, players, sent } = betweenCareer();
+  const lines = [], log = { info: l => lines.push(l), warn: l => lines.push('WARN ' + l) };
+  const r = mod.runBetweenMatches(store, CONFIG, bothOn(), { log });
+  assert.deepEqual(sent, ['player.settle:a', 'player.set:a', 'club.squad:morale'], 'settle, then the age, then the morale step; no heal, bans, energy or bless');
+  assert.equal(r.changed, 3);
+  assert.ok(players.every(p => !p.unsettled && p.morale === 100 && p.age <= 25));
+  assert.equal(lines.at(-1), '[wlf-mod] between matches: keep happy 1, stay young 1, morale ok');
+  assert.equal(store.notified, 1, 'the screens are refreshed (the Unhappy tab)');
+  lines.length = 0; sent.length = 0;
+  assert.equal(mod.runBetweenMatches(store, CONFIG, bothOn(), { log }).changed, 0);
+  assert.deepEqual(lines, [], 'no log line when nothing changed');
+  assert.deepEqual(sent, ['club.squad:morale'], 'only the morale check, which finds nothing to do');
+  assert.equal(store.notified, 1);
+});
+
+test('between matches: nothing in a shared career, during a match, an unfinished match, with saving blocked, or with everything off', () => {
+  for (const [label, extra, st] of [['shared', { sharedClock: true }, bothOn()], ['live', { liveOn: true }, bothOn()], ['blocked', { saveBlocked: true }, bothOn()],
+    ['editor', { liveEditStatus: () => ({ block: 'ledit.block.shared' }) }, bothOn()], ['off', {}, memory()]]) {
+    const { store, sent } = betweenCareer(extra);
+    mod.runBetweenMatches(store, CONFIG, st, { log: quiet });
+    assert.deepEqual(sent, [], label);
+  }
+  const { store, sent } = betweenCareer(); store.state.pendingMatch = { fixtureId: 'f' };
+  assert.equal(mod.runBetweenMatches(store, CONFIG, bothOn(), { log: quiet }), null); assert.deepEqual(sent, [], 'pending');
+});
+
+test('between matches: his own club kept miserable stays miserable (no settle, no morale step)', () => {
+  const st = bothOn(); const { store, players, sent } = betweenCareer();
+  mod.setMiserable(st, store.state, 'me', true);
+  mod.runBetweenMatches(store, CONFIG, st, { log: quiet });
+  assert.ok(!sent.includes('player.settle:a') && !sent.includes('club.squad:morale'));
+  assert.ok(players.every(p => p.unsettled && p.morale === 10), 'lowest morale and unsettled');
+});
+
+test('between matches: runs once the calendar has stopped (after the last advance), never during the walk or inside the season change', () => {
+  let now = 0; const due = [];
+  const timers = { setTimeout: (f, ms) => { const t = { f, at: now + ms }; due.push(t); return t; }, clearTimeout: t => { const i = due.indexOf(t); if (i >= 0) due.splice(i, 1); } };
+  const tick = ms => { now += ms; for (const t of [...due].sort((x, y) => x.at - y.at)) if (t.at <= now && due.includes(t)) { due.splice(due.indexOf(t), 1); t.f(); } };
+  const runs = []; const store = { state: {}, walking: false };
+  const b = mod.createBetweenMatches({ run: s => runs.push(s), timers, wait: 1000 });
+  for (let d = 0; d < 5; d++) { b.poke(store, 'advance'); tick(300); }
+  assert.equal(runs.length, 0, 'not while days keep coming');
+  tick(1000); assert.equal(runs.length, 1, 'once after the walk stops');
+  store.walking = true; b.poke(store, 'advance'); tick(5000); assert.equal(runs.length, 1, 'waits while the game says it is walking');
+  store.walking = false; tick(1000); assert.equal(runs.length, 2);
+  b.poke(store, 'turn'); tick(3000); b.poke(store, 'turn'); tick(3000); assert.equal(runs.length, 2, 'never inside the season change, even with a slow step');
+  b.poke(store, 'turned'); tick(999); assert.equal(runs.length, 2); tick(1); assert.equal(runs.length, 3, 'once right after it ends');
+  store.liveOn = true; b.poke(store, 'load'); tick(2000); assert.equal(runs.length, 3, 'not during a live match');
+  store.liveOn = false; tick(1000); assert.equal(runs.length, 4);
+});
+
+test('installBetweenMatches registers the timer; the scorebook hook the game calls pokes it', () => {
+  const target = {};
+  mod.installBetweenMatches(target, CONFIG, null, { wait: 50 });
+  assert.equal(typeof target.__wlfModBetween, 'function');
+  let poked = 0; target.__wlfModBetween = () => { poked++; };
+  mod.installScorebook(target, CONFIG, null, mod.memoryBookDb());
+  target.__wlfModScorebook({ state: null }, 'advance');
+  assert.equal(poked, 1);
+});

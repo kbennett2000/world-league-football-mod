@@ -415,6 +415,74 @@ export function installSquadFirst(target, config = BUILT_IN_CONFIG, storage = nu
   target.__wlfModSquadFirst = (store, match) => runSquadFirst(store, match, config, storage);
 }
 
+// Between matches: stay young, keep everyone happy (with the morale step that goes with it) and keep miserable also run once the
+// calendar has finished moving (after Continue stops, on whatever day), once after the season change has ended, and after a career
+// is loaded, so nothing that turns bad between matches (above all at the summer's season change) stays visible until the next match
+// day. The game's hooks that already tell the panel about each calendar advance, load and season change step (the scorebook's)
+// poke a timer; the run comes `wait` ms after the last poke, and only when the game is idle: never during the walk, the season
+// change, a live or unfinished match, the game's own processing, a shared career or while saving is blocked. The bless, heal, bans
+// and energy stay on match days. One log line only when something changed.
+export const BETWEEN = { wait: 1200 };
+
+/** Whether the game is still busy (walking, changing season, playing or processing a match): the run waits for it. */
+export function gameBusy(store, turning = false) {
+  return !!(turning || store?.walking || store?.notifyMuted || store?.liveOn || store?.liveScreenHeld || store?.__wlfModPreparing
+    || store?.state?.pendingMatch);
+}
+
+/** The between-matches run itself. Quiet (null) when it can't or needn't run; one line when something changed. */
+export function runBetweenMatches(store, config = BUILT_IN_CONFIG, storage = null, { log = console } = {}) {
+  const state = store?.state;
+  if (!state?.userTeamId || state.manager?.sacked || store.sharedClock || store.placeholder || store.saveBlocked || squadStepBlock(store)) return null;
+  const settings = loadSettings(storage, config);
+  const own = miserableClubs(storage, state).includes(state.userTeamId);
+  const parts = [];
+  let changed = 0, warn = false;
+  const first = runSquadFirst(store, null, config, storage, { log });
+  if (first?.changed) { changed += first.changed; parts.push(first.text); }
+  warn ||= !!first?.warn;
+  if (settings.keepHappy && !own) {
+    try {
+      const r = store.liveEdit({ kind: 'club.squad', id: state.userTeamId, deed: 'morale' });
+      if (r?.success) { changed++; parts.push('morale ok'); } else if (String(r?.key ?? '') !== 'ledit.club.error.squad.morale') { warn = true; parts.push(`morale refused (${r?.key ?? 'no result'})`); }
+    } catch (e) { warn = true; parts.push(`morale error ${String(e?.message ?? e).slice(0, 200)}`); }
+  }
+  const mis = runMiserableAll(store, storage, { log });
+  if (mis?.changed) { changed += mis.changed; parts.push(mis.text); }
+  warn ||= !!mis?.warn;
+  if (changed || warn) {
+    try { (warn ? log.warn : log.info).call(log, `[wlf-mod] between matches: ${parts.join(', ')}`); } catch { /* no log */ }
+    try { store.notify?.(); } catch { /* the screens refresh on their own later */ }
+  }
+  return { changed, warn };
+}
+
+/** The timer the game's hooks poke (phase 'advance', 'load', 'turn', 'turned'); runs once the game has been idle for `wait` ms. */
+export function createBetweenMatches({ run, timers = globalThis, wait = BETWEEN.wait } = {}) {
+  let timer = null, store = null, turning = false;
+  const fire = () => {
+    timer = null;
+    if (!store) return;
+    if (gameBusy(store, turning)) { timer = timers.setTimeout(fire, wait); return; }
+    try { run(store); } catch { /* never in the game's way */ }
+  };
+  return {
+    poke(s, phase) {
+      store = s;
+      if (phase === 'turn') turning = true; else if (phase === 'turned') turning = false;
+      if (timer) timers.clearTimeout(timer);
+      timer = timers.setTimeout(fire, wait);
+    },
+    pending: () => timer !== null,
+  };
+}
+
+export function installBetweenMatches(target, config = BUILT_IN_CONFIG, storage = null, opts = {}) {
+  const b = createBetweenMatches({ run: store => runBetweenMatches(store, config, storage), ...opts });
+  target.__wlfModBetween = (store, phase) => { try { b.poke(store, phase); } catch { /* never in the game's way */ } };
+  return b;
+}
+
 /** Registers the pre-match bless where the patched game looks for it (globalThis.__wlfModPreMatch). */
 export function installPreMatch(target, config = BUILT_IN_CONFIG, storage = null) {
   // Keep miserable runs last of the match day's steps, after the game's morale step and the bless, so it wins over both for his club.
@@ -1318,7 +1386,10 @@ export function installScorebook(target, config = BUILT_IN_CONFIG, storage = nul
       compName: id => (typeof globalThis.__wlfModCompName === 'function' ? globalThis.__wlfModCompName(id) : id) });
     return book;
   };
-  target.__wlfModScorebook = (store, phase, year) => { try { get().handle(store, phase, year); } catch { /* never in the game's way */ } };
+  target.__wlfModScorebook = (store, phase, year) => {
+    try { get().handle(store, phase, year); } catch { /* never in the game's way */ }
+    try { const b = target.__wlfModBetween; if (typeof b === 'function') b(store, phase); } catch { /* never in the game's way */ }
+  };
   target.__wlfModBook = get;
   return get;
 }
@@ -2642,6 +2713,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !globalT
   // The pre-match bless and the after-match inbox step are registered at once (not when the panel opens): the game calls them.
   installPreMatch(globalThis, BUILT_IN_CONFIG, storage);
   installSquadFirst(globalThis, BUILT_IN_CONFIG, storage);
+  installBetweenMatches(globalThis, BUILT_IN_CONFIG, storage);
   installAfterMatch(globalThis, BUILT_IN_CONFIG, storage);
   installMatchExtras(globalThis, BUILT_IN_CONFIG, storage);
   installScorebook(globalThis, BUILT_IN_CONFIG, storage);

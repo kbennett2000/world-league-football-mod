@@ -20,7 +20,7 @@ the **panel in the game**, and the **settings file**.
 | Weaken the team I'm playing | off | Off, low, medium or high: lower team spirit for the club you play, in that match only. | Panel or file |
 | Curse the team I'm playing, for that match only | off | The club you play plays that match with the curse's lowest stats. Its real players are not changed. | Panel or file |
 | How strong each step is | low 1.5, medium 2.5, high 4 (run up); low 0.8, medium 0.6, high 0.4 (weaken) | What each step multiplies team spirit by: `"runUpStrength"` (1 to 20) and `"weakenStrength"` (0.05 to 1). | File only |
-| Stay young (next version) | off, age 25 | Players at your club older than the age (18 to 40) are set back to it on match days. `"stayYoung"` and `"stayYoungAge"` in the file. | Panel or file |
+| Stay young (next version) | off, age 25 | Players at your club older than the age (18 to 40) are set back to it each time the calendar stops moving and on match days. `"stayYoung"` and `"stayYoungAge"` in the file. | Panel or file |
 | Scorebook (next version) | on | Keeps the mod's own copy of every result so past seasons can be looked up in the panel. It only reads the career. `"scorebook"` in the file. | Panel or file |
 | Keep everyone happy (next version) | off | No player at your club stays unsettled, in a dispute or on a transfer request. `"keepHappy"` in the file. | Panel or file |
 | Stick to my tactic all match (next version) | off | Your team keeps the tactic you picked for the whole match, whatever the score; only a change you make yourself replaces it. `"stickToTactic"` in the file. | Panel or file |
