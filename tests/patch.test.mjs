@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as P from '../tools/patch.mjs';
 
 // A stub with the same shape as the game's store: the anchors are written exactly as they appear in the game's main script.
@@ -640,7 +641,7 @@ test('scorebook pieces are optional: without the season change or the competitio
 // Instant results and Stick to my tactic (FINDINGS 15): the pieces as the game writes them, around the match day extras stub.
 const INSTANT_BITS = 'static playMatchWithoutScreen(){return!1}'
   + 'static holidayStep(c,u){this.completeLiveMatch(c.fixture.id,gq(u,c.resume),!1)}'
-  + 'static bannedStep(t,r,i){const s=gq(r,i);if(!s)throw 1;return s}';
+  + 'static bannedMatchPlayed(a){const t=this.nextUserMatch();const r={},i=null;const s=gq(r,i);if(!s)throw 1;return s}';
 const ENGINE_BITS = 'function shots(u,Fe,J){const ct=u[Fe].score-u[1-Fe].score,Ot=ct>=3?Math.pow(.84,ct-2):1;return J*Ot*1}'
   + 'class E{setTactics(a,t,o=!0,n="manager"){return!0}}';
 const withInstant = src => `${ENGINE_BITS};const X=${src.replace('static slicing=!1;', () => INSTANT_BITS + 'static slicing=!1;')};function gq(i,r){return i}export{gq as ru,X as S};`;
@@ -657,6 +658,49 @@ test('instant results: one store method plays all three no-screen paths, the exp
     assert.ok(o.includes(P.ENGINE_CODE) && o.includes(P.SETUP_CODE), 'the extras still go in');
   }
 });
+// The December 2026 build (1.4.0-6, header fbf9770509a5): the match setup takes a="watch", the quick engine's shot rate has no
+// slowing when far ahead (wlfShots multiplies it), and the names around them are new.
+const SETUP_NEW = 'static liveMatchSetup(a="watch"){if(!this.state||a!=="simulate"&&this.banned)return null;return{fixture:this.nextUserMatch(),input:this.setupInput,seed:7,how:a}}';
+const ENGINE_BITS_NEW = 'function h4(e,a){const i={...e.home},l={...e.away},c=[{input:i},{input:l}],ca=x=>({pass:0});'
+  + 'let _a=[ca(c[0]),ca(c[1])];const je=(ze,va,ga)=>{const Nt=_a[ze],rt=_a[1-ze],kt=va[ze].attack-va[1-ze].defence;return 2*Math.exp(kt)};'
+  + 'return{rates:[je(0,[{attack:1,defence:1},{attack:1,defence:1}],[0,0]),je(1,[{attack:1,defence:1},{attack:1,defence:1}],[0,0])]}}'
+  + 'class E{setTactics(a,t,o=!0,n="manager"){return!0}}';
+const BITS_NEW = INSTANT_BITS.replace('gq(u,c.resume)', 'h4(u,c.resume)').replace('const r={},i=null;const s=gq(r,i);if(!s)throw 1;return s', 'const r={},s=null;const i=h4(r,s);if(!i)throw 1;return i');
+const withNew = () => `${ENGINE_BITS_NEW};const X=${STUB_X.replace(/static liveMatchSetup\(\)\{.*?seed:7\}\}/, SETUP_NEW).replace('static slicing=!1;', () => BITS_NEW + 'static slicing=!1;')};export{h4 as y7,X as S};`;
+test('the December 2026 build: the match setup keeps its parameter, the shot strength multiplies the new shot rate, the ban plays through the mod', async () => {
+  const src = withNew();
+  assert.equal(P.matchExtrasProblem(src), null);
+  const ins = P.instantInsert(src);
+  assert.deepEqual([ins.problem, ins.quick, ins.alias], [undefined, 'h4', 'y7']);
+  const out = P.patchMain(src);
+  for (const want of ['static __wlfModOrigLiveMatchSetup(a="watch"){', 'return (typeof c[ze].input.wlfShots=="number"?c[ze].input.wlfShots:1)*2*Math.exp(kt)',
+    'r=this.__wlfModExtras(t,r,"banned");const i=this.__wlfModQuickRun(r,s);if(!', '__wlfModInstantRun as y7']) assert.ok(out.includes(want), want);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wlf-new-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'm.mjs'), out);
+    delete globalThis.__wlfModStore;
+    const m = await import(pathToFileURL(path.join(dir, 'm.mjs')).href);
+    const S = m.S, seen = [];
+    S.state = {}; S.match = { id: 'mine' }; S.setupInput = { home: {}, away: {} };
+    globalThis.__wlfModMatchExtras = (store, f, i, how) => { seen.push(how); return { home: { wlfShots: 12 }, away: { wlfShots: 0.1 } }; };
+    assert.equal(S.liveMatchSetup().how, 'watch', 'called with nothing, the game\'s default stands');
+    S.banned = true;
+    assert.equal(S.liveMatchSetup(), null);
+    const r = S.liveMatchSetup('simulate');
+    assert.deepEqual([r.how, r.input.home.wlfShots, seen], ['simulate', 12, ['live', 'live']]);
+    globalThis.__wlfModInstant = () => null;
+    const plain = m.y7({ home: {}, away: {} }), strong = m.y7({ home: { wlfShots: 12 }, away: { wlfShots: 0.1 } });
+    assert.deepEqual(plain.rates, [2, 2]);
+    assert.deepEqual(strong.rates.map(x => +x.toFixed(6)), [24, 0.2]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); delete globalThis.__wlfModMatchExtras; delete globalThis.__wlfModInstant; }
+  for (const broken of [src.replace('kt=va[ze].attack-va[1-ze].defence;return ', 'kt=va[ze].attack;return '), src.replace('let _a=[ca(c[0]),ca(c[1])]', 'let _a=[ca(c[0]),ca(c[0])]'),
+    src.replace('static bannedMatchPlayed(', 'static bannedMatch(')]) {
+    assert.match(P.instantInsert(broken).problem, /^instant results left out: /);
+    const o = P.patchMain(broken);
+    assert.ok(!o.includes('__wlfModQuickRun') && !o.includes('wlfShots') && o.includes(P.SETUP_CODE));
+  }
+});
+
 test('instant results: the store method plays the setup the panel gives, or the game\'s own; an error never stops the match', () => {
   const runs = [];
   const S = new Function('gq', `return (class S{${P.quickRunCode('gq')}})`)((i, r) => (runs.push([i, r]), { score: [1, 0] }));

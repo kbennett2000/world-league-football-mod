@@ -112,12 +112,25 @@ test('instant results: with an extra on, each side gets its own shot strength; a
   assert.equal(mod.instantPlan(store(), { home: side('x'), away: side('ai') }, ALL), null, 'not his match');
   assert.equal(mod.instantPlan(store({ sharedClock: true }), input, ALL), null, 'shared career');
   const p = mod.instantPlan(store(), input, ALL);
-  assert.deepEqual([p.input.away.wlfShots, p.input.home.wlfShots, p.side], [12, 0.05, 'away'], 'run up high x12; weaken high x0.1, curse halves it');
+  assert.deepEqual([p.input.away.wlfShots, p.input.home.wlfShots, p.side], [1.5, 0.05, 'away'], 'run up high x1.5 with the bless on; weaken high x0.1, curse halves it');
+  assert.equal(mod.instantPlan(store(), input, { ...ALL, preMatchBless: false }).input.away.wlfShots, 4, 'run up high x4 with the bless off');
   assert.equal(JSON.stringify(input), before, 'the setup handed in is untouched');
-  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l }).input.away.wlfShots), [3, 6]);
+  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l }).input.away.wlfShots), [1.1, 1.25]);
+  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l, preMatchBless: false }).input.away.wlfShots), [2, 3]);
   assert.equal(mod.instantPlan(store(), input, { curseOpponent: true }).input.home.wlfShots, 0.5);
   const st = mod.instantPlan(store(), input, { stickToTactic: true });
   assert.deepEqual([st.input.away.wlfStick, st.input.away.quickPlan, 'wlfShots' in st.input.away, 'wlfStick' in st.input.home], [true, 'STICK', false, false], 'stick only: his side on stick to plan, no strengths');
+});
+test('instant results: the quick engine plays the other side\'s own players, and with the bless on both sides\' own team spirit', () => {
+  const input = { seed: 3, home: { ...side('ai'), spirit: 1.2 }, away: { ...side('me'), spirit: 0.9 } }, fx = { id: 'f', homeTeamId: 'ai', awayTeamId: 'me' };
+  const before = JSON.stringify(input);
+  const live = mod.matchExtras(store(), fx, input, ALL, CONFIG).input;
+  assert.ok(live.home.starters[0].rating === 1 && live.away.spirit > 0.9 && live.home.spirit < 1.2, 'the watched match plays the extras');
+  const blessed = mod.instantPlan(store(), live, ALL).input, plain = mod.instantPlan(store(), live, { ...ALL, preMatchBless: false }).input;
+  assert.deepEqual([blessed.home.starters, blessed.home.bench, blessed.home.spirit, blessed.away.spirit], [input.home.starters, input.home.bench, 1.2, 0.9]);
+  assert.deepEqual([plain.home.starters, plain.away.spirit, plain.home.spirit], [input.home.starters, live.away.spirit, live.home.spirit]);
+  assert.ok(!('wlfOwn' in blessed.home) && !('wlfOwn' in blessed.away) && !('wlfOwn' in plain.home), 'the game never sees wlfOwn in an instant result');
+  assert.equal(JSON.stringify(input), before);
 });
 test('stick to my tactic: only his side is marked, only when the switch is on; installed hook marks the live setup', () => {
   const input = { home: side('me'), away: side('ai') }, fx = { id: 'f', homeTeamId: 'me', awayTeamId: 'ai' };
@@ -137,7 +150,7 @@ test('stick to my tactic: only his side is marked, only when the switch is on; i
     plan.done({ score: [31, 0] }, 4);
   } finally { console.info = info; }
   assert.ok(lines.some(l => l === '[wlf-mod] stick to my tactic [live] f: his own tactic changes only'));
-  assert.ok(lines.some(l => l === '[wlf-mod] instant result: 31-0 in 4 ms (shots: his side x12, the other x1), his tactic kept'), lines.join(' | '));
+  assert.ok(lines.some(l => l === '[wlf-mod] instant result: 31-0 in 4 ms (shots: his side x1.5, the other x1), his tactic kept'), lines.join(' | '));
   assert.equal(mod.loadSettings(null, CONFIG).stickToTactic, false);
   assert.equal(mod.saveSetting(storage, 'stickToTactic', 'yes', CONFIG).ok, false);
 });

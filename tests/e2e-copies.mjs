@@ -325,10 +325,10 @@ async function shippedBulk(panelFile, origMain) {
   globalThis.__WLF_MOD_TEST__ = true;
   const panel = await import(`${pathToFileURL(panelFile).href}?e2e-bulk`);
   const L = panel.CLUB_LIMITS, lim = origMain.match(/clubName:\[(\d+),(\d+)\],clubShortName:\[(\d+),(\d+)\],stadiumName:\[(\d+),(\d+)\],stadiumCapacity:\[[^\]]+\],city:\[(\d+),(\d+)\]/);
-  const cap = Number(origMain.match(/\bVW=(\d+e\d+)/)?.[1]), logoMax = origMain.match(/\{dir:"logos",formats:\["webp","png"\],maxBytes:(\d+)\*1024\}/)?.[1];
+  const cap = Number(origMain.match(/(?<![\w$])[A-Za-z_$][\w$]*=(105e3),/)?.[1]), logoMax = origMain.match(/\{dir:"logos",formats:\["webp","png"\],maxBytes:(\d+)\*1024\}/)?.[1];
   const got = { name: [+lim?.[1], +lim?.[2]], shortName: [+lim?.[3], +lim?.[4]], stadiumName: [+lim?.[5], +lim?.[6]], city: [+lim?.[7], +lim?.[8]], capacity: cap,
-    reputation: /\(t\.reputation,1,100\)/.test(origMain), ultras: /\(t\.ultras,0,5\)/.test(origMain), passion: origMain.includes('=[15,99],'), facility: origMain.includes('=5,Px={'),
-    rivals: origMain.includes('=6,Xu='), logoBytes: Number(logoMax) * 1024 };
+    reputation: /\(t\.reputation,1,100\)/.test(origMain), ultras: /\(t\.ultras,0,5\)/.test(origMain), passion: origMain.includes('=[15,99],'), facility: /"ACADEMY"\],[A-Za-z_$][\w$]*=5,[A-Za-z_$][\w$]*=\{TRAINING:/.test(origMain),
+    rivals: /=6,[A-Za-z_$][\w$]*=e=>[A-Za-z_$][\w$]*\("ledit\.error\.value"/.test(origMain), logoBytes: Number(logoMax) * 1024 };
   check(P.mainProblems(origMain).length === 0 && JSON.stringify([got.name, got.shortName, got.stadiumName, got.city]) === JSON.stringify([L.name, L.shortName, L.stadiumName, L.city])
     && got.capacity === L.stadiumCapacity[1] && L.reputation.join() === '1,100' && got.reputation && L.ultras.join() === '0,5' && got.ultras && L.passion.join() === '15,99' && got.passion
     && L.facility[1] === 5 && got.facility && L.rivals === 6 && got.rivals && got.logoBytes === panel.LOGO_LIMIT.bytes && panel.FACILITIES.every(f => origMain.includes(`"${f}"`)),
@@ -433,7 +433,7 @@ async function main() {
   check(patchedMain.length - origMain.length === wrapped.reduce((n, [anchor, code]) => n + code().length - anchor.length, P.STORE_CODE.length + injuryLine.length + bookLine.length)
     + instant.edits.reduce((n, [from, to]) => n + to.length - from.length, 0)
     && undone === origMain, '(2) the main script differs from the original only by the store exposure, the injury line, the competition name line, the seven wrapped functions (prepare, advance, load, after match, match setup, instant result, season change) and the instant result and tactic edits');
-  check(!instant.problem && instant.quick === 'gb' && instant.edits.every(([, to]) => patchedMain.includes(to)) && panel.includes('instantPlan(') && panel.includes('stickTactic('),
+  check(!instant.problem && /^[A-Za-z_$][\w$]*$/.test(instant.quick ?? '') && instant.edits.every(([, to]) => patchedMain.includes(to)) && panel.includes('instantPlan(') && panel.includes('stickTactic('),
     '(2) instant results and Stick to my tactic: the quick engine (holiday, touchline ban, the match screen\'s Instant result) goes through the mod, the shot strengths and the tactic guard are in the game', `${instant.quick} exported as ${instant.alias}`);
   check(panel.includes('runMiserableAll(') && panel.includes("id: `wlfm-mis-${v ? 'on' : 'off'}`") && panel.includes('Kept miserable'), 'the shipped panel has Keep this club miserable (club box On/Off, the list of clubs with Turn off) and runs it on match days');
   check(panel.includes('installBetweenMatches(globalThis') && panel.includes('target.__wlfModBetween') && panel.includes("b(store, phase)"), 'the shipped panel runs stay young, keep happy (with the morale step) and keep miserable once the calendar has stopped and after the season change');
