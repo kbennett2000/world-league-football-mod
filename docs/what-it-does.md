@@ -97,6 +97,14 @@ last, extra time included, whatever the score, a red card or a substitution, in 
 results. If you change it yourself during the match, your new choice is the one that sticks. Only your team; the other club still
 changes its own.
 
+## Keep this club miserable (coming in the next version; only for the clubs you pick)
+
+Not in the 1.1.0 download yet. Pick any club in the panel and switch **Keep this club miserable** on: every first-team player there
+goes to the game's lowest morale and is unsettled, straight away and again on every match day of yours, new signings included,
+until you switch it off. Nobody is put on a transfer request, so the club keeps its players. It is remembered per career, also after
+restarting the game. Switching it off settles the players again with the game's own action. On your own club it wins over Keep
+everyone happy and the match-day morale boost.
+
 ## Stay young (coming in the next version; off unless you turn it on)
 
 Not in the 1.1.0 download yet. When it's on, any first-team player at your club who is older than the age you choose (25 to

@@ -825,3 +825,21 @@ the manager's own changes on the match screen call it with `"manager"`. **Stick 
 off) his side gets the game's own **Stick to plan** match plan instead. A full-engine match on a made-up career, 11–0 at half time:
 switch off, the assistant turned all out attack to Defensive at 46'; switch on, 22 changes refused and all out attack to the end;
 switch on with his own change at 30', his choice kept to the end.
+
+## 16. Keep this club miserable: morale, unsettled, and what the game does with it (added for the next version)
+
+**Morale.** The game's lowest is 10: its morale helpers (`Zn`, `eN`) clamp at 10, and the editor's `player.set` accepts morale
+10–100 (`tOe.morale`). The ceiling depends on the player's mood (`loe`): 49 in a dispute or on a transfer request, 59 when unsettled,
+100 otherwise. The mod sets morale with `player.set`, so the career is marked edited as by any editor change.
+
+**Unsettled.** The editor has no action that unsettles a player (only `player.settle`, which ends it), and the game has no function
+for it either: each cause sets `unsettled` and `unsettledReason` inline. The mod sets both on the player, with the game's own
+reason `request.why.DISPUTE` ("Fallen out with the club"), and never `transferRequest`. The game takes `unsettled` away by itself
+(a daily pass clears it for players with no open offer and no turned-down contract), and morale recovers between matches, so the
+mod puts both back on each of his match days, last of the match-day steps (after the game's morale step and the pre-match bless),
+and once when a club is switched on. Unsettled players are "reluctant" in contract talks and value and accept moves differently;
+nothing in the game lists or sells a club's unsettled players as such. On a made-up career, an AI club kept miserable over four of
+his match days kept its squad (31, then 32 players after a signing) with nobody on a transfer request.
+
+**Where it is kept.** Per career (`careerSeed`) in the mod's own settings storage (`wlf-mod-miserable`), so it survives restarting
+the game. Turning a club off settles its players with `player.settle`.
