@@ -548,7 +548,7 @@ export function modBuild() {
   const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
     ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]), SEASON_ANCHOR, SEASON_CODE, COMP_NAME_RE.source, compNameCode('FN'),
     INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG,
-    HOLIDAY_RE.source, SHOTS_RE.source, SHOTS_CODE, shotsFactor('S', 'I'), bannedEdit.toString(), quickRunCode('Q'), instantTopCode('Q'), STICK_CODE];
+    HOLIDAY_RE.source, SHOTS_RE.source, SHOTS_CODE, shotsFactor('S', 'I'), ...bannedEdit('static bannedMatchPlayed(a){const t=this.nextUserMatch();const i=Q(r,s);if(!', 'Q'), quickRunCode('Q'), instantTopCode('Q'), STICK_CODE];
   builtHere = { version: modVersion(), code: sha256(JSON.stringify(parts)).slice(0, 16) };
   return builtHere;
 }
