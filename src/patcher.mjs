@@ -235,9 +235,11 @@ export const ENGINE_CODE = 'static runEngine(a,t,o){if(o)t=this.__wlfModExtras(a
   + 'static __wlfModExtras(f,i,h){try{const x=globalThis.__wlfModMatchExtras;if(typeof x=="function"&&f&&i){const r=x(this,f,i,h);if(r)return r}}'
   + 'catch(e){try{console.warn("[wlf-mod] match day extras: error "+String(e&&e.stack||e).slice(0,300))}catch{}}return i}'
   + 'static __wlfModOrigRunEngine(a,t,o){';
-export const SETUP_ANCHOR = 'static liveMatchSetup(){';
+// The anchor stops at the opening bracket, so the original keeps its own parameters (the 1.4.0-6 update of December 2026 gave it
+// one, a="watch", which the holiday and the touchline ban set to "simulate"); the wrapper passes on whatever it is called with.
+export const SETUP_ANCHOR = 'static liveMatchSetup(';
 export const SETUP_CODE = 'static liveMatchSetup(...a){const r=this.__wlfModOrigLiveMatchSetup(...a);if(r&&r.input)r.input=this.__wlfModExtras(r.fixture,r.input,"live");return r}'
-  + 'static __wlfModOrigLiveMatchSetup(){';
+  + 'static __wlfModOrigLiveMatchSetup(';
 export const MATCH_REPLACEMENTS = [[ENGINE_ANCHOR, () => ENGINE_CODE], [SETUP_ANCHOR, () => SETUP_CODE]];
 export const MATCH_ORIGINALS = ['__wlfModOrigRunEngine', '__wlfModOrigLiveMatchSetup'];
 // Instant results and Stick to my tactic (docs/developers/FINDINGS.md section 15). Three ways give his match a result without the
@@ -254,8 +256,38 @@ export const MATCH_ORIGINALS = ['__wlfModOrigRunEngine', '__wlfModOrigLiveMatchS
 const ID = '[A-Za-z_$][\\w$]*';
 export const NO_SCREEN_ANCHOR = 'static playMatchWithoutScreen(){';
 export const HOLIDAY_RE = new RegExp(`this\\.completeLiveMatch\\(c\\.fixture\\.id,(${ID})\\(u,c\\.resume\\),!1\\)`, 'g');
+const esc = n => n.replace(/\$/g, '\\$');
+// The quick engine's shot rate for one side. Before the December 2026 update it slowed a side that led by three or more, and
+// wlfShots took the place of that slowing (SHOTS_ANCHOR); since then there is no slowing and wlfShots multiplies the rate
+// (SHOTS_RE, found by its shape: the side's spirit, then its attack against the other side's defence). The side array that holds
+// each side's match setup is found from the line that builds the spirits from it.
 export const SHOTS_ANCHOR = ',Ot=ct>=3?Math.pow(.84,ct-2):1;return J*Ot*';
 export const SHOTS_CODE = ',Ot=typeof u[Fe].input.wlfShots=="number"?u[Fe].input.wlfShots:ct>=3?Math.pow(.84,ct-2):1;return J*Ot*';
+export const SHOTS_RE = new RegExp(`=\\((${ID}),(${ID}),${ID}\\)=>\\{const ${ID}=(${ID})\\[\\1\\],${ID}=\\3\\[1-\\1\\],${ID}=\\2\\[\\1\\]\\.attack-\\2\\[1-\\1\\]\\.defence;return `, 'g');
+export const shotsFactor = (sides, side) => `(typeof ${sides}[${side}].input.wlfShots=="number"?${sides}[${side}].input.wlfShots:1)*`;
+/** The shot strength edit, [from, to], or {problem}. */
+export function shotsEdit(src) {
+  const old = countOf(src, SHOTS_ANCHOR);
+  if (old === 1) return [SHOTS_ANCHOR, SHOTS_CODE];
+  const rate = [...src.matchAll(SHOTS_RE)];
+  if (old || rate.length !== 1) return { problem: `expected exactly 1 shot rate, found ${old + rate.length}` };
+  const [from, side, , spirits] = rate[0];
+  const built = [...src.matchAll(new RegExp(`let ${esc(spirits)}=\\[(${ID})\\((${ID})\\[0\\]\\),\\1\\(\\2\\[1\\]\\)\\]`, 'g'))];
+  if (built.length !== 1) return { problem: `expected the shot rate's sides built exactly once, found ${built.length}` };
+  return [from, from + shotsFactor(built[0][2], side)];
+}
+// A touchline ban plays his match in bannedMatchPlayed, which builds its own setup and calls the quick engine once.
+const BANNED_START = 'static bannedMatchPlayed(';
+/** The touchline ban edit, [from, to], or {problem}. */
+export function bannedEdit(src, quick) {
+  const at = src.indexOf(BANNED_START);
+  if (at < 0 || countOf(src, BANNED_START) !== 1) return { problem: `expected exactly 1 of ${JSON.stringify(BANNED_START)}, found ${countOf(src, BANNED_START)}` };
+  const body = src.slice(at, at + 4000), fix = [...body.matchAll(new RegExp(`const (${ID})=this\\.nextUserMatch\\(\\);`, 'g'))];
+  const callRe = () => new RegExp(`const (${ID})=${esc(quick)}\\((${ID}),(${ID})\\);if\\(!`, 'g'), call = [...body.matchAll(callRe())];
+  if (fix.length !== 1 || call.length !== 1 || [...src.matchAll(callRe())].length !== 1) return { problem: `expected the touchline ban's match and its one quick match, found ${fix.length} and ${call.length}` };
+  const [from, res, input, resume] = call[0];
+  return [from, `${input}=this.__wlfModExtras(${fix[0][1]},${input},"banned");const ${res}=this.__wlfModQuickRun(${input},${resume});if(!`];
+}
 export const STICK_ANCHOR = 'setTactics(a,t,o=!0,n="manager"){';
 export const STICK_CODE = STICK_ANCHOR + 'if(n!=="manager"&&this.input&&this.input[a?"away":"home"]?.wlfStick)return!1;';
 export const quickRunCode = quick => 'static __wlfModQuickRun(i,r){let f=null;try{const x=globalThis.__wlfModInstant;if(typeof x=="function")f=x(this,i)}'
@@ -267,18 +299,20 @@ export const instantTopCode = quick => `function __wlfModInstantRun(i,r){const s
 export function instantInsert(src) {
   const hol = [...src.matchAll(HOLIDAY_RE)];
   if (hol.length !== 1) return { problem: `instant results left out: expected exactly 1 holiday match, found ${hol.length}` };
-  const quick = hol[0][1], banned = `const s=${quick}(r,i);if(!`, exportAt = src.lastIndexOf('export{');
-  const exp = exportAt < 0 ? [] : [...src.slice(exportAt).matchAll(new RegExp(`[{,]${quick.replace(/\$/g, '\\$')} as (${ID})(?=[,}])`, 'g'))];
-  const n = [NO_SCREEN_ANCHOR, banned, SHOTS_ANCHOR, STICK_ANCHOR, 'export{'].map(a => [a, countOf(src, a)]).filter(([, k]) => k !== 1);
+  const quick = hol[0][1], exportAt = src.lastIndexOf('export{');
+  const exp = exportAt < 0 ? [] : [...src.slice(exportAt).matchAll(new RegExp(`[{,]${esc(quick)} as (${ID})(?=[,}])`, 'g'))];
+  const n = [NO_SCREEN_ANCHOR, STICK_ANCHOR, 'export{'].map(a => [a, countOf(src, a)]).filter(([, k]) => k !== 1);
   if (n.length) return { problem: `instant results left out: ${n.map(([a, k]) => `expected exactly 1 of ${JSON.stringify(a)}, found ${k}`).join('; ')}` };
   if (exp.length !== 1) return { problem: `instant results left out: expected the quick engine exported exactly once, found ${exp.length}` };
+  const banned = bannedEdit(src, quick), shots = shotsEdit(src);
+  for (const e of [banned, shots]) if (e.problem) return { problem: `instant results left out: ${e.problem}` };
   return {
     quick, alias: exp[0][1],
     edits: [
       [NO_SCREEN_ANCHOR, quickRunCode(quick) + NO_SCREEN_ANCHOR],
       [hol[0][0], 'this.completeLiveMatch(c.fixture.id,this.__wlfModQuickRun(u,c.resume),!1)'],
-      [banned, 'r=this.__wlfModExtras(t,r,"banned");const s=this.__wlfModQuickRun(r,i);if(!'],
-      [SHOTS_ANCHOR, SHOTS_CODE],
+      banned,
+      shots,
       [STICK_ANCHOR, STICK_CODE],
       [`${exp[0][0][0]}${quick} as ${exp[0][1]}`, `${exp[0][0][0]}__wlfModInstantRun as ${exp[0][1]}`],
       ['export{', instantTopCode(quick) + 'export{'],
@@ -307,7 +341,8 @@ export function injuryInsert(src) {
 export const INDEX_ANCHOR_RE = /<script type="module" crossorigin src="\/assets\/index-[^"]+\.js"><\/script>/g;
 export const PANEL_TAG = '<script type="module" src="/assets/wlf-mod.js"></script>';
 
-/** Things the mod relies on in the game's main script: [description, text, how many times it must occur ('once' or 'some')]. */
+/** Things the mod relies on in the game's main script: [description, text, how many times it must occur ('once' or 'some')]. A
+ *  text is a string, or a global regular expression where the game's minified names sit next to it (they change with every build). */
 export const MAIN_CHECKS = [
   ['pre-match hook anchor', HOOK_ANCHOR, 'once'],
   ['calendar advance anchor', ADVANCE_ANCHOR, 'once'],
@@ -370,13 +405,13 @@ export const MAIN_CHECKS = [
   ['club logo action', 'case"club.logo":', 'once'],
   ['club logo removal', 'a.logo===null?', 'some'],
   ['club text limits', 'clubName:[2,50],clubShortName:[2,4],stadiumName:[2,60],stadiumCapacity:[1e3,15e4],city:[0,60]', 'once'],
-  ['stadium capacity cap', 'VW=105e3', 'some'],
+  ['stadium capacity cap', /[A-Za-z_$][\w$]*=105e3,/g, 'some'],
   ['club standing limits', '(t.reputation,1,100)', 'some'],
   ['club ultras limits', '(t.ultras,0,5)', 'some'],
   ['fan passion limits', '=[15,99],', 'some'],
   ['facility names', '["TRAINING","COACHING","MEDICAL","SCOUTING","ACADEMY"],', 'some'],
-  ['facility top level', '=5,Px={', 'some'],
-  ['at most 6 rivals', '=6,Xu=', 'some'],
+  ['facility top level', /"ACADEMY"\],[A-Za-z_$][\w$]*=5,[A-Za-z_$][\w$]*=\{TRAINING:/g, 'some'],
+  ['at most 6 rivals', /=6,[A-Za-z_$][\w$]*=e=>[A-Za-z_$][\w$]*\("ledit\.error\.value",\{field:`@ledit\.club\.field\.\$\{e\}`\}\)/g, 'some'],
   ['logo size limit', '{dir:"logos",formats:["webp","png"],maxBytes:200*1024}', 'some'],
   ['logo picture check', 'data:image\\/(png|webp);base64,[A-Za-z0-9+/]+={0,2}$/', 'some'],
 ];
@@ -386,8 +421,8 @@ export function mainProblems(src) {
   const problems = [];
   if (src.includes(MARKER)) problems.push('the mod is already in this script');
   for (const [what, text, rule] of MAIN_CHECKS) {
-    const n = countOf(src, text);
-    if (rule === 'once' ? n !== 1 : n < 1) problems.push(`${what}: expected ${rule === 'once' ? 'exactly 1' : 'at least 1'} of ${JSON.stringify(text.slice(0, 60))}, found ${n}`);
+    const n = typeof text === 'string' ? countOf(src, text) : [...src.matchAll(text)].length;
+    if (rule === 'once' ? n !== 1 : n < 1) problems.push(`${what}: expected ${rule === 'once' ? 'exactly 1' : 'at least 1'} of ${JSON.stringify(String(typeof text === 'string' ? text : text.source).slice(0, 60))}, found ${n}`);
   }
   if (!/[A-Za-z$_][\w$]*=2e9,/.test(src)) problems.push('money cap 2e9 not found');
   const injury = injuryInsert(src);
@@ -422,7 +457,7 @@ export function patchMain(src) {
       const ins = instantInsert(out);
       if (ins.problem) refuse(`main script: ${ins.problem}`);
       for (const [from, to] of ins.edits) { if (countOf(out, from) !== 1) refuse('main script: patch did not apply as expected'); out = out.replace(from, () => to); }
-      if (countOf(out, '__wlfModQuickRun(') !== 4 || countOf(out, '__wlfModInstantRun') !== 2 || countOf(out, STICK_CODE) !== 1 || countOf(out, SHOTS_CODE) !== 1) refuse('main script: patch did not apply as expected');
+      if (countOf(out, '__wlfModQuickRun(') !== 4 || countOf(out, '__wlfModInstantRun') !== 2 || countOf(out, STICK_CODE) !== 1 || countOf(out, '.input.wlfShots') !== 2) refuse('main script: patch did not apply as expected');
     }
   }
   for (const orig of ORIGINALS) if (countOf(out, orig) !== 2) refuse('main script: patch did not apply as expected');
@@ -512,7 +547,8 @@ export function modBuild() {
   if (builtHere) return builtHere;
   const parts = [panelSource().replace(CONFIG_RE, 'CONFIG'), STORE_ANCHOR, STORE_CODE, ...REPLACEMENTS.flatMap(([a, c]) => [a, c()]),
     ...MATCH_REPLACEMENTS.flatMap(([a, c]) => [a, c()]), SEASON_ANCHOR, SEASON_CODE, COMP_NAME_RE.source, compNameCode('FN'),
-    INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG];
+    INJURY_RE.source, TRANSLATE_RE.source, injuryCode('LIST', 'MAX', 'TR'), INDEX_ANCHOR_RE.source, PANEL_TAG,
+    HOLIDAY_RE.source, SHOTS_RE.source, SHOTS_CODE, shotsFactor('S', 'I'), bannedEdit.toString(), quickRunCode('Q'), instantTopCode('Q'), STICK_CODE];
   builtHere = { version: modVersion(), code: sha256(JSON.stringify(parts)).slice(0, 16) };
   return builtHere;
 }

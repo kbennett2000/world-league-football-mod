@@ -12,10 +12,17 @@ import * as P from '../../src/patcher.mjs';
 
 const ONCE_IN_CLASS = ['static liveOn=!1;', 'static liveScreenHeld=!1;', 'static saveBlocked=!1;', 'static placeholder=!1;', 'static notifyMuted=!1;'];
 
+// Checks written as patterns (the game's minified names sit next to them): a text of the game's shape for each.
+const SAMPLES = {
+  'stadium capacity cap': 'VW=105e3,',
+  'facility top level': '"ACADEMY"],Zz=5,Px={TRAINING:',
+  'at most 6 rivals': '=6,Xu=e=>Qq("ledit.error.value",{field:`@ledit.club.field.${e}`})',
+};
+
 /** The main script: a class with the anchored methods and flags, and the other checked texts in a comment. */
 export function mainScript({ renameAnchor = null } = {}) {
   const inClass = new Set([...ONCE_IN_CLASS, P.HOOK_ANCHOR, P.ADVANCE_ANCHOR, P.SETTLE_ANCHOR, P.AFTER_MATCH_ANCHOR, P.STORE_ANCHOR, 'static liveEditStatus(){', 'static nextUserMatch(', 'static notify(){', 'static currentDate(']);
-  const rest = P.MAIN_CHECKS.map(([, text]) => text).filter(t => !inClass.has(t));
+  const rest = P.MAIN_CHECKS.map(([what, text]) => typeof text === 'string' ? text : SAMPLES[what]).filter(t => !inClass.has(t));
   let src = `class Store{${ONCE_IN_CLASS.join('')}static state=null;static date="2030-01-01";
 static currentDate(){return this.date}
 static nextUserMatch(){return null}

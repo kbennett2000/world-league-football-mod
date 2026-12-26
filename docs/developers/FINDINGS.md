@@ -816,6 +816,21 @@ each side carries `wlfShots`, which the quick engine uses in place of its slow-d
 every match a win, 6–10 ms each. The touchline-ban path also gets the extras now. With every extra off the setup is the game's own
 and the quick engine runs unchanged.
 
+**The December 2026 update (1.4.0-6, header `fbf9770509a5`).** The game changed under the same version number. `liveMatchSetup`
+now takes `a="watch"` (the holiday, `playMatchWithoutScreen` and resuming a match pass `"simulate"`; a new `protocolBanned()`
+refuses `"watch"` only), so the wrapper's anchor stops at `static liveMatchSetup(` and the original keeps its parameter; the
+panel's instant result asks for `"simulate"` too. `bannedMatchPlayed` calls the quick engine as `const i=h4(r,s)`, found now by
+shape. The quick engine (`h4`) lost its slowing when three up and its squeeze of the gap between the teams: a side's shot rate is
+`je=(ze,va,ga)=>{…return j*po.volume*Math.exp(…)…}` with the side's match setup at `c[ze].input`, and `wlfShots` now multiplies it
+(`shotsEdit`, by shape). Without the squeeze the quick engine follows the teams much more: on a made-up career a squad raised by
+the pre-match bless won about 27–0 with every extra off (1.5–0.9 without the bless); with the extras as the watched match gets
+them (curse, spirit ×4 and ×0.4) it ran away to 150–250 goals whatever the shot rates, the curse's players alone doing most of it.
+The full engine with all three on high still gave 39–0, so the watched match keeps the extras as they are. For the quick engine
+the mod now always plays the other side's own players (`wlfOwn`, kept on the changed copy; the curse halves their shots
+instead), and with the pre-match bless on both sides' own team spirit too, his shots ×1.1/×1.25/×1.5; with the bless off the
+spirit stays as the extras set it and his shots are ×2/×3/×4. Five instant results with all three on high: 30, 27, 35, 31 and
+56–0 blessed; 45, 42, 39, 24 and 45–0 without the bless; 3–8 ms each.
+
 **The assistant's tactic changes.** With `aiCoach` set (quick sim, instant result, holiday), the engine's assistant adjusts his
 side every few minutes from the match plan (`aIe`): with **Go with flow**, the default, a lead of three turns the mentality to
 Balanced and a lead of four (or three after 58') to Defensive. The engine also answers a red card (`answerOne`), adapts mid-match

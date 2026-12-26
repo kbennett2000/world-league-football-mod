@@ -714,20 +714,23 @@ export function matchExtras(store, fixture, input, settings, config = BUILT_IN_C
   if (store.sharedClock) return { input: null, line: `${fixture.id}: skipped, shared career` };
   const theirs = mine === 'home' ? 'away' : 'home';
   const out = { ...input, home: { ...input.home }, away: { ...input.away } };
+  // The game's own values, for the quick engine (instantPlan): wlfOwn holds the spirit and players this copy replaced.
+  const own = k => (out[k].wlfOwn ??= { spirit: input[k].spirit, starters: input[k].starters, bench: input[k].bench });
   const parts = [];
   const spirit = side => (typeof side.spirit === 'number' && Number.isFinite(side.spirit) && side.spirit > 0 ? side.spirit : 1);
   if (runUp !== 'off') {
     const k = strengthOf(config.runUpStrength, DEFAULT_RUN_UP, runUp);
-    out[mine].spirit = spirit(input[mine]) * k;
+    own(mine); out[mine].spirit = spirit(input[mine]) * k;
     parts.push(`run up the score ${runUp} (team spirit x${k})`);
   }
   if (weaken !== 'off') {
     const k = strengthOf(config.weakenStrength, DEFAULT_WEAKEN, weaken);
-    out[theirs].spirit = spirit(input[theirs]) * k;
+    own(theirs); out[theirs].spirit = spirit(input[theirs]) * k;
     parts.push(`weaken the team I'm playing ${weaken} (their team spirit x${k})`);
   }
   if (curse) {
     const side = out[theirs];
+    own(theirs);
     side.starters = (input[theirs].starters ?? []).map(p => cursedEntry(p, config));
     side.bench = (input[theirs].bench ?? []).map(p => cursedEntry(p, config));
     parts.push(`curse the team I'm playing (${side.starters.length + side.bench.length} players, this match only)`);
@@ -771,11 +774,15 @@ export function stickTactic(store, fixture, input, settings) {
 }
 
 // Instant results (FINDINGS 15): the Instant result button, holiday and a touchline ban play his match without the screen, which the
-// game does with its quick engine. That engine slows a side's shots once it is three goals up and squeezes the gap between the
-// teams, so the extras barely show there. With a match day extra on, each side's shot rate gets its own strength (wlfShots, in
-// place of the slowing down): his side's from Run up the score, the other side's from Weaken and Curse. With every extra off the
-// game's quick engine plays as it is (with his side on "stick to plan" when Stick to my tactic is on).
-export const INSTANT_SHOTS = { runUp: { off: 1, low: 3, medium: 6, high: 12 }, weaken: { off: 1, low: 0.6, medium: 0.3, high: 0.1 }, curse: 0.5 };
+// game does with its quick engine. With a match day extra on, each side's shot rate gets its own strength (wlfShots): his side's from
+// Run up the score, the other side's from Weaken and Curse. Since the December 2026 update the quick engine no longer narrows the gap
+// between the teams, so the curse's players (rating 1) make it run away to 150 goals or more whatever the shot rates: the quick
+// engine always plays the other side's own players, and the curse halves their shots instead. Team spirit weighs as heavily there: a
+// squad the pre-match bless has raised already wins by about 30 with every extra off, so with the bless on the quick engine also
+// plays both sides' own team spirit and only the shot rates change (INSTANT_SHOTS.blessed); with the bless off the spirit stays as
+// Run up the score and Weaken set it (INSTANT_SHOTS.runUp). On a made-up career, all three on high: about 38-0 blessed, 33-0 not.
+// With every extra off the game's quick engine plays as it is (with his side on "stick to plan" when Stick to my tactic is on).
+export const INSTANT_SHOTS = { runUp: { off: 1, low: 2, medium: 3, high: 4 }, blessed: { off: 1, low: 1.1, medium: 1.25, high: 1.5 }, weaken: { off: 1, low: 0.6, medium: 0.3, high: 0.1 }, curse: 0.5 };
 /** How to play a match of his without the screen: {input, mine, theirs}, or null for the game's own quick engine as it is. */
 export function instantPlan(store, input, settings) {
   const mine = sideOf(store, input);
@@ -786,8 +793,16 @@ export function instantPlan(store, input, settings) {
   const extras = runUp !== 'off' || weaken !== 'off' || curse;
   if (!extras && !stick) return null;
   const theirs = mine === 'home' ? 'away' : 'home';
-  const shots = [INSTANT_SHOTS.runUp[runUp], INSTANT_SHOTS.weaken[weaken] * (curse ? INSTANT_SHOTS.curse : 1)];
+  const blessed = settings?.preMatchBless !== false;
+  const shots = [(blessed ? INSTANT_SHOTS.blessed : INSTANT_SHOTS.runUp)[runUp], INSTANT_SHOTS.weaken[weaken] * (curse ? INSTANT_SHOTS.curse : 1)];
   const out = { ...input, [mine]: { ...input[mine] }, [theirs]: { ...input[theirs] } };
+  for (const k of [mine, theirs]) {
+    const o = out[k].wlfOwn;
+    if (!o) continue;
+    delete out[k].wlfOwn;
+    if (o.starters !== undefined) { out[k].starters = o.starters; out[k].bench = o.bench; }
+    if (blessed) out[k].spirit = o.spirit;
+  }
   if (extras) { out[mine].wlfShots = shots[0]; out[theirs].wlfShots = shots[1]; }
   if (stick) { out[mine].wlfStick = true; out[mine].quickPlan = 'STICK'; }
   return { input: out, mine: extras ? shots[0] : null, theirs: extras ? shots[1] : null, side: mine };
@@ -935,7 +950,9 @@ export async function playInstant(store, plan = SIM.plans) {
     if (g !== 'DONE') return { error: 'The game hit an error playing the match and went back to its last save.' };
     return ok && before ? { fixture: before } : { error: 'The game would not play the match while you are banned from the touchline.' };
   }
-  const setup = store.liveMatchSetup();
+  // "simulate" is how the game's own no-screen paths ask for it (since the December 2026 update a setup for watching can be refused
+  // where a simulated one is not); older builds take no argument and ignore it.
+  const setup = store.liveMatchSetup('simulate');
   if (!setup) return { error: 'The game would not set up the match (it may need something from you first).' };
   store.beginLiveMatch(setup.fixture.id, setup.seed, () => ({ at: 0, commands: [] }), undefined, true);
   let g;
