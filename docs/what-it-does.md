@@ -81,6 +81,22 @@ matches are not touched.
 With all three on, expect scores like 30-0. The game's log gets one `[wlf-mod] match day extras` line per match saying what was
 used. If a game update moves the code these need, they switch off on their own and the rest of the mod keeps working.
 
+## Instant results with the extras (coming in the next version)
+
+Not in the 1.1.0 download yet. The game's **Instant result** button, holiday and a touchline ban play your match with the game's
+quick engine, which hardly notices the match day extras and slows a team down once it is three goals up. With any match day
+extra on, the mod gives that quick engine its own strengths for your match, so an instant result comes out like a quick-simmed
+one: with all three on high, a win every time and around 30 to 40 goals. It still takes a split second. With the extras off,
+instant results are exactly the game's own.
+
+## Stick to my tactic all match (coming in the next version; off unless you turn it on)
+
+Not in the 1.1.0 download yet. When you quick-sim, your assistant changes your tactic by himself as the match goes on: well ahead,
+he turns all out attack into defending. With this switch on, your team keeps the tactic you picked from the first minute to the
+last, extra time included, whatever the score, a red card or a substitution, in the quick sim, on the match screen and in instant
+results. If you change it yourself during the match, your new choice is the one that sticks. Only your team; the other club still
+changes its own.
+
 ## Stay young (coming in the next version; off unless you turn it on)
 
 Not in the 1.1.0 download yet. When it's on, any first-team player at your club who is older than the age you choose (25 to

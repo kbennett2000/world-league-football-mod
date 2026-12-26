@@ -25,5 +25,6 @@
   "stayYoung": false,
   "stayYoungAge": 25,
   "keepHappy": false,
+  "stickToTactic": false,
   "scorebook": true
 }

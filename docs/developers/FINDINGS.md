@@ -787,3 +787,41 @@ goes in unchanged.
 **Undo.** Before anything changes, the mod saves the previous values of the fields it is about to change to its own IndexedDB
 database, `wlf-mod-bulk-edit` (one record, tied to the career). Undo sends them back through the same actions. A club that had no
 rivals list gets an empty one, which the game treats the same.
+
+## 15. Instant results and the assistant's tactic changes (added for the next version)
+
+**Every way his match gets a result without the match screen.**
+
+| Way | What it calls | Engine | Match setup (boost, bless, extras) |
+| --- | --- | --- | --- |
+| Quick sim (the 30–60 s match screen) | `LiveMatchModal`: `liveMatchSetup`, then the full engine stepped on screen, his side `aiCoach` with the chosen match plan | full | boost and bless (match prepare), extras (`liveMatchSetup`) |
+| **Instant result** button (also offered when he is banned from the touchline) | `LiveMatchModal`: the same `liveMatchSetup`, then the main script's export of the **quick engine** (`gb`, imported by the screen as `ru`) with his side `aiCoach` | quick | boost, bless, extras |
+| Holiday (assistant manages) | `holidayWalk`: `liveMatchSetup`, then `gb` with his side `aiCoach` (or the touchline-ban path below) | quick | boost, bless, extras |
+| Touchline ban, no screen | `bannedMatchPlayed`: builds its own setup with `o8`, then `gb` | quick | boost and bless; **not** the extras |
+| Match screen failed to load | `playMatchWithoutScreen`: `liveMatchSetup`, full engine, `handOver` | full | all |
+| `runEngine` (shared careers' assisted matches; `simulateNextUserMatch` has no caller) | full engine when `userMatchMode` is `"full"` (always, in 1.4.0-6) | full | extras (`runEngine` wrapper) |
+
+The mod's log tags every match set up through `liveMatchSetup` as `[live]`, the Instant result button's included, so the log
+can't tell an instant result from a quick sim.
+
+**The quick engine.** It plays a match from a few numbers per side in milliseconds. It squeezes the rating gap between the teams
+(`YDe`, `$xo`) and slows a side's shots once it leads by three (`Ot=ct>=3?Math.pow(.84,ct-2):1` in its shot rate), so the extras
+show much less: on a made-up career with all three on high it gave 14–0 on average (30 seeds); off, 1.9–0.4. The full engine
+gave 24–35 goals with all three on high, but takes 50–70 s of computing per match (with or without replay recording) on this
+machine, so it can't stand in for an instant result.
+
+**What the mod does.** All three quick-engine paths go through one store method, `__wlfModQuickRun`. With a match day extra on,
+each side carries `wlfShots`, which the quick engine uses in place of its slow-down for that side's shot rate: his side ×3/×6/×12
+(Run up the score low/medium/high), the other side ×0.6/×0.3/×0.1 (Weaken), halved again by Curse. All three on high: 32–36 goals,
+every match a win, 6–10 ms each. The touchline-ban path also gets the extras now. With every extra off the setup is the game's own
+and the quick engine runs unchanged.
+
+**The assistant's tactic changes.** With `aiCoach` set (quick sim, instant result, holiday), the engine's assistant adjusts his
+side every few minutes from the match plan (`aIe`): with **Go with flow**, the default, a lead of three turns the mentality to
+Balanced and a lead of four (or three after 58') to Defensive. The engine also answers a red card (`answerOne`), adapts mid-match
+(`WWo`) and applies the manager's pre-set automatic tactics. All of them call `setTactics(side, tactics, announce, "assistant")`;
+the manager's own changes on the match screen call it with `"manager"`. **Stick to my tactic** marks his side's match setup with
+`wlfStick`, and the engine refuses every non-manager change for that side. In the quick engine (instant results with the extras
+off) his side gets the game's own **Stick to plan** match plan instead. A full-engine match on a made-up career, 11–0 at half time:
+switch off, the assistant turned all out attack to Defensive at 46'; switch on, 22 changes refused and all out attack to the end;
+switch on with his own change at 30', his choice kept to the end.
