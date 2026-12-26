@@ -5,7 +5,7 @@
 // The logic is plain functions (exported for tests/panel.test.mjs). The panel itself mounts only in a browser.
 
 /** Defaults from wlf-mod.config.json, written in here by tools/patch.mjs at apply time. */
-export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"stickToTactic":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
+export const BUILT_IN_CONFIG = /*WLF_MOD_CONFIG_START*/{"curseLastName":"curse","blessLastName":"bless","blessAggression":99,"curseAggression":99,"includeReputation":true,"cachingTarget":2000000000,"hotkey":"Ctrl+Shift+M","preMatchBless":true,"logoPreview":true,"inboxAfterMatch":true,"runUpTheScore":"off","weakenOpponent":"off","curseOpponent":false,"runUpStrength":{"low":1.5,"medium":2.5,"high":4},"weakenStrength":{"low":0.8,"medium":0.6,"high":0.4},"stayYoung":false,"stayYoungAge":25,"keepHappy":false,"stickToTactic":false,"simDecisions":false,"scorebook":true}/*WLF_MOD_CONFIG_END*/;
 
 /** The game's 24 abilities and 9 ability components (checked against the game's own lists by the patcher). */
 export const ABILITIES = ['pace', 'accel', 'stamina', 'strength', 'aerial', 'passing', 'vision', 'crossing', 'dribbling', 'technique',
@@ -727,6 +727,254 @@ export function instantPlan(store, input, settings) {
 
 /** Whether the game has the match day extras hooks (they are left out when the game's match setup has changed). */
 export const matchExtrasAvailable = store => !!store && typeof store.__wlfModOrigRunEngine === 'function' && typeof store.__wlfModOrigLiveMatchSetup === 'function';
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Sim the next matches (docs/developers/FINDINGS.md section 17): plays his next matches one after another the way the Instant
+// result button does, and moves the calendar between them with the game's own Continue walk (continueStepwise), so every
+// match-day step (the morale and bless reset, stay young, keep happy, keep miserable, the match day extras, the inbox step, the
+// scorebook) runs for each match exactly as when he plays it himself. Continue's walk stops by itself whenever something needs
+// him (progressStop: a letter, an offer, a visit, a contract); those stops are the list of decisions. With "Make the decisions
+// for me" off the batch stops at every one of them; on, it makes the ones that hold up Continue with the game's own actions
+// (keep his squad and his job, change as little as possible) and stops on anything else.
+
+export const SIM = { max: 99, walks: 400, plans: 'FLOW' };
+
+/** The game's letters that hold up Continue until they are dealt with (the walk stops on them again and again). */
+const PICK_TEAM = ['TACTICS_TOUR', 'PICK_ELEVEN'];
+const letterWords = kind => String(kind || 'letter').toLowerCase().replace(/_/g, ' ');
+const teamName = (state, id) => (state?.teams ?? []).find(t => t.id === id)?.name ?? id ?? '';
+
+/** Whether the batch can start: a career with a club of his, the instant result code in place, nothing else going on. */
+export function simBlock(store) {
+  const block = blockReason(store);
+  if (block) return block;
+  const s = store.state;
+  if (!s?.userTeamId || s.manager?.sacked) return 'You need a club to play matches.';
+  if (store.sharedClock) return 'Not available in a shared (multiplayer) career.';
+  if (s.holiday) return 'You are on holiday: come back from holiday first.';
+  if (typeof store.__wlfModQuickRun !== 'function' || typeof store.continueStepwise !== 'function' || typeof store.liveMatchSetup !== 'function')
+    return "Sim the next matches isn't available: the game's instant result code has changed after an update.";
+  if (s.pendingMatch || store.liveOn || store.liveScreenHeld) return 'A match is on: finish it first.';
+  return null;
+}
+
+/** The last day of the season his club is playing (the game's season ends on 30 June). */
+export const seasonLastDay = state => `${(state?.seasonYear ?? 0) + 1}-06-30`;
+
+/** How many matches he has left this season (league, cups and Europe), counting only those already in the calendar. */
+export function matchesLeft(store) {
+  const s = store?.state; if (!s?.userTeamId) return 0;
+  const last = seasonLastDay(s), me = s.userTeamId;
+  return fixtureLists(s).flat().filter(f => f && !f.played && (f.homeTeamId === me || f.awayTeamId === me) && (!f.date || f.date <= last)).length;
+}
+
+/** What one stop of the Continue walk is: nothing (a normal day or match day), a letter to read, or a decision, in plain words. */
+export function classifyStop(store) {
+  const s = store.state, stop = s?.progressStop;
+  if (!stop || stop.kind === 'DAY' || stop.kind === 'MATCH_DAY') return { normal: true };
+  const id = typeof stop.messageId === 'string' ? stop.messageId : '';
+  const msg = id ? (s.inboxMessages ?? []).find(m => m.id === id) : null;
+  const offerId = id.startsWith('offer:') ? id.slice(6) : msg?.offerId;
+  const offer = offerId ? (s.incomingOffers ?? []).find(o => o.id === offerId) : null;
+  const base = { stop, msg, offer, key: `${JSON.stringify(stop)}@${store.currentDate()}` };
+  if (stop.kind === 'OFFER' || (msg && offer && (msg.actions ?? []).some(a => a.actionType === 'SELL_PLAYER')))
+    return { ...base, what: 'offer', text: offer ? `${offer.fromTeamName ?? 'A club'} made an offer for ${offer.playerName ?? 'one of your players'}.` : 'A club made an offer for one of your players.' };
+  if (stop.kind === 'CONTRACT_OFFER') return { ...base, what: 'contract-offer', text: 'A signing is waiting for you to offer the player a contract.' };
+  if (stop.kind === 'VISIT') return { ...base, what: 'visit', text: 'Someone is at your office door.' };
+  if (stop.kind === 'JOB_OFFERS') return { ...base, what: 'job', text: 'Another club wants you as its manager.' };
+  if (stop.kind !== 'MESSAGE' || !msg) return { ...base, what: 'other', text: `The game stopped for you (${letterWords(stop.kind)}).` };
+  const kind = msg.kind ?? '';
+  const acts = (msg.actions ?? []).map(a => a.actionType);
+  if (PICK_TEAM.includes(kind)) return { ...base, what: 'pick-team', text: 'The game wants you to pick your starting eleven.' };
+  if (/^REGISTRATION_/.test(kind)) return { ...base, what: 'registration', text: 'Your league registration needs filling in.' };
+  if (/^EURO_REGISTRATION_/.test(kind)) return { ...base, what: 'euro-registration', text: 'Your European registration needs filling in.' };
+  if (kind === 'CONTRACT_RENEWAL' && acts.includes('ACCEPT_RENEWAL')) return { ...base, what: 'renewal', text: 'The board offers you a new contract.' };
+  if (kind === 'DEAL_PLAYER_REPLY' && acts.includes('SIGN_CONFIRM')) return { ...base, what: 'sign', text: `${msg.params?.player ?? 'A player'} has agreed to sign: the signing waits for you to confirm it.` };
+  if (kind === 'LOAN_OPTION_DECISION') return { ...base, what: 'loan-option', text: 'You can buy a player you have on loan.' };
+  if (!acts.length) return { ...base, what: 'letter', text: `A letter: ${letterWords(kind)}.` };
+  return { ...base, what: 'answer', text: `A letter needs an answer: ${letterWords(kind)}.` };
+}
+
+const okResult = r => !!r && r.success !== false;
+const why = r => String(r?.key ?? r?.message ?? 'refused').replace(/^.*\./, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+const actionOf = (msg, type) => (msg?.actions ?? []).find(a => a.actionType === type);
+/**
+ * Presses one of a letter's buttons with the game's resolveInboxAction. Many of its actions return nothing and only mark the letter
+ * answered (resolvedActionId), so that is what counts; a result with success false, or a letter left unanswered, is a refusal.
+ */
+function letterAction(store, msg, type) {
+  const a = actionOf(msg, type);
+  if (!a) return { success: false, key: 'buttonMissing' };
+  const r = store.resolveInboxAction(msg.id, a.id);
+  if (r && r.success === false) return r;
+  const m = (store.state?.inboxMessages ?? []).find(x => x.id === msg.id) ?? msg;
+  return r?.success === true || m.resolvedActionId ? { success: true } : { success: false, key: m.outcome?.key ?? 'letterStillOpen' };
+}
+
+/**
+ * Makes one decision with the game's own action, by the rule: keep his squad and his job, otherwise change as little as possible.
+ * Returns { done: text } when made, { leave: text } for a letter that doesn't hold up Continue (left unanswered), or { stop: reason }.
+ */
+export function makeDecision(store, c) {
+  const s = store.state;
+  const refused = (what, r) => ({ stop: `${c.text} The game refused to ${what} (${why(r)}).` });
+  switch (c.what) {
+    case 'pick-team': { const r = store.quickEleven(); return okResult(r) ? { done: 'Picked your starting eleven with the game\'s Quick XI (your tactic kept).' } : refused('pick your eleven', r); }
+    case 'registration': case 'euro-registration': {
+      const euro = c.what === 'euro-registration', r = euro ? store.autoRegisterEuro() : store.autoRegister();
+      if (!okResult(r)) return refused(`fill in your ${euro ? 'European' : 'league'} registration`, r);
+      const confirm = (c.msg?.actions ?? []).find(a => /CONFIRM/.test(a.actionType));
+      if (confirm) { const k = letterAction(store, c.msg, confirm.actionType); if (!okResult(k)) return refused('confirm the registration', k); }
+      return { done: `Filled in your ${euro ? 'European' : 'league'} registration with the game's own suggestion.` };
+    }
+    case 'renewal': {
+      const until = s.manager?.contract?.untilSeason, r = letterAction(store, c.msg, 'ACCEPT_RENEWAL');
+      if (okResult(r) && !(store.state.manager?.contract?.untilSeason > until)) return refused('accept your new contract', { key: 'contractUnchanged' });
+      return okResult(r) ? { done: `Accepted the board's new contract for you (until ${store.state.manager.contract.untilSeason + 1}).` } : refused('accept your new contract', r);
+    }
+    case 'sign': { const r = letterAction(store, c.msg, 'SIGN_CONFIRM'); return okResult(r) ? { done: `Finished the signing you had agreed: ${c.msg.params?.player ?? 'the player'}.` } : refused('finish the signing', r); }
+    case 'offer': {
+      if (!c.offer) return { stop: `${c.text} The offer could not be found.` };
+      const r = store.rejectTransferOffer(c.offer.id);
+      return okResult(r) ? { done: `Turned down ${c.offer.fromTeamName ?? 'a club'}'s offer for ${c.offer.playerName ?? 'your player'}.` } : refused('turn the offer down', r);
+    }
+    case 'loan-option': {
+      const r = store.declineLoanOption(c.msg.playerId);
+      return okResult(r) ? { done: `Turned down the option to buy ${(s.playersMap?.[s.userTeamId] ?? []).find(p => p.id === c.msg.playerId)?.name ?? 'your loan player'}.` } : refused('turn the option down', r);
+    }
+    case 'letter': store.markInboxMessageRead(c.msg.id); return { read: true };
+    default: return { leave: c.text };
+  }
+}
+
+/** A match of his, from his side: date, competition, opponent, home or away, score. */
+export function matchLine(state, f, compName = id => id) {
+  const me = state.userTeamId, home = f.homeTeamId === me;
+  const hs = f.awardedHomeScore ?? f.homeScore, as = f.awardedAwayScore ?? f.awayScore;
+  const [mine, theirs] = home ? [hs, as] : [as, hs];
+  const res = mine > theirs ? 'W' : mine < theirs ? 'L' : 'D';
+  let comp = f.leagueId; try { comp = compName(f.leagueId) || f.leagueId; } catch { /* the game's name is unavailable */ }
+  return { id: f.id, date: f.date, comp, opp: teamName(state, home ? f.awayTeamId : f.homeTeamId), home, mine, theirs, res,
+    text: `${f.date ?? ''} ${home ? 'v' : 'at'} ${teamName(state, home ? f.awayTeamId : f.homeTeamId)} (${comp}): ${res} ${mine}-${theirs}` };
+}
+
+/** One match of his played the way the Instant result button plays it (the live screen's own calls, with no screen). */
+export async function playInstant(store, plan = SIM.plans) {
+  if (store.touchlineBanned?.()) {
+    const before = store.nextUserMatch();
+    let ok = false;
+    const g = await store.guardedStep(async () => { ok = !!store.playBannedMatch(); }, null, false);
+    if (g !== 'DONE') return { error: 'The game hit an error playing the match and went back to its last save.' };
+    return ok && before ? { fixture: before } : { error: 'The game would not play the match while you are banned from the touchline.' };
+  }
+  const setup = store.liveMatchSetup();
+  if (!setup) return { error: 'The game would not set up the match (it may need something from you first).' };
+  store.beginLiveMatch(setup.fixture.id, setup.seed, () => ({ at: 0, commands: [] }), undefined, true);
+  let g;
+  try {
+    const side = setup.userSide === 0 ? 'home' : 'away';
+    const input = { ...setup.input, seed: setup.seed, [side]: { ...setup.input[side], aiCoach: true, quickPlan: plan } };
+    const result = store.__wlfModQuickRun(input, setup.resume);
+    store.holdForLiveScreen?.();
+    g = await store.guardedStep(() => store.completeLiveMatchInSlices(setup.fixture.id, result, true, true, () => {}), null, true);
+  } finally { store.releaseLiveScreen?.(); }
+  if (g !== 'DONE') return { error: 'The game hit an error finishing the match and went back to its last save.' };
+  return { fixture: setup.fixture };
+}
+
+/**
+ * Plays his next `count` matches. Between matches the calendar moves with the game's Continue walk. Stops at a decision (or,
+ * with decide on, at one it can't make), at the season's last match when seasonEnd is set, when shouldStop() says so (checked
+ * between matches), or on anything unexpected. progress(text, result) is called after each step so the panel can show it.
+ */
+export async function simMatches(store, { count = 1, decide = false, seasonEnd = true, shouldStop = () => false, progress = () => {}, pause = () => new Promise(r => setTimeout(r, 20)), compName = id => id, now = () => Date.now() } = {}) {
+  const out = { played: [], decisions: [], left: [], read: 0, stopped: null, ms: 0 };
+  const t0 = now(), seen = new Map();
+  const stop = reason => { out.stopped = reason; };
+  let walks = 0;
+  while (out.played.length < count) {
+    if (shouldStop()) { stop('You pressed Stop.'); break; }
+    const s = store.state;
+    if (!s?.userTeamId || s.manager?.sacked) { stop('You no longer manage a club.'); break; }
+    const today = store.currentDate(), next = store.nextUserMatch();
+    if (next && !next.played && next.date && next.date <= today) {
+      if (seasonEnd && next.date > seasonLastDay(s)) { stop("The season's last match is played."); break; }
+      const dd = store.deadlineDayBrief?.();
+      if (dd && dd.available && !dd.closed && (dd.active || dd.needsPrompt) && !dd.matchDueNow) {
+        if (!decide) { stop('Deadline day: the game asks whether you want to follow it hour by hour.'); break; }
+        const r = store.markDeadlineDayPrompted();
+        if (!okResult(r)) { stop(`Deadline day: the game refused to skip it (${why(r)}).`); break; }
+        out.decisions.push('Skipped following deadline day hour by hour.');
+        continue;
+      }
+      // The game's Continue button won't kick off while a registration letter still waits for its confirm.
+      const reg = (s.inboxMessages ?? []).find(m => /^(EURO_)?REGISTRATION_/.test(m.kind ?? '') && !m.resolvedActionId && (!m.date || m.date <= today)
+        && (m.actions ?? []).some(a => a.actionType === 'REGISTRATION_CONFIRM'));
+      if (reg) {
+        const c = { stop: { kind: 'MESSAGE', messageId: reg.id }, msg: reg, what: /^EURO_/.test(reg.kind) ? 'euro-registration' : 'registration' };
+        c.text = c.what === 'registration' ? 'Your league registration needs filling in.' : 'Your European registration needs filling in.';
+        const key = `kickoff:${reg.id}`;
+        if (seen.get(key)) { stop(`${c.text} It still holds up the match after the decision made for you.`); break; }
+        seen.set(key, 1);
+        if (!decide) { stop(c.text); break; }
+        const d = makeDecision(store, c);
+        if (d.stop) { stop(d.stop); break; }
+        out.decisions.push(d.done);
+        continue;
+      }
+      progress(`Playing match ${out.played.length + 1}${count >= SIM.max ? '' : ` of ${count}`}...`, out);
+      const r = await playInstant(store);
+      if (r.error) { stop(r.error); break; }
+      const f = (fixtureLists(store.state).flat().find(x => x?.id === r.fixture.id)) ?? r.fixture;
+      if (!f.played) { stop('The match was not recorded as played.'); break; }
+      out.played.push(matchLine(store.state, f, compName));
+      seen.clear();
+      progress(`Match ${out.played.length}${count >= SIM.max ? '' : ` of ${count}`} played.`, out);
+      await pause();
+      continue;
+    }
+    if (seasonEnd && (s.postseason || !next || (next.date && next.date > seasonLastDay(s)))) { stop("The season's last match is played."); break; }
+    if (++walks > SIM.walks) { stop('The calendar walk went on too long without a match.'); break; }
+    let failed = false;
+    store.clearWalkStop?.();
+    const g = await store.guardedStep(() => store.continueStepwise(undefined, false), () => { failed = true; }, true);
+    if (g !== 'DONE' || failed) { stop('The game hit an error moving the calendar and went back to its last save.'); break; }
+    if (store.walkStopped?.()) { stop('The calendar walk was stopped.'); break; }
+    const c = classifyStop(store);
+    if (c.normal) {
+      const key = `normal@${store.currentDate()}`;
+      if ((seen.get(key) ?? 0) >= 2) { stop('The calendar would not move on.'); break; }
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      continue;
+    }
+    const times = seen.get(c.key) ?? 0;
+    seen.set(c.key, times + 1);
+    if (times >= 1 && c.what !== 'letter') { stop(`${c.text} It still holds up Continue${decide ? ' after the decision made for you' : ''}, so the batch stopped.`); break; }
+    if (times >= 2) { stop(`${c.text} It still holds up Continue, so the batch stopped.`); break; }
+    if (c.what === 'letter') { makeDecision(store, c); out.read++; continue; }
+    if (!decide) { stop(c.text); break; }
+    const d = makeDecision(store, c);
+    if (d.stop) { stop(d.stop); break; }
+    if (d.done) out.decisions.push(d.done);
+    if (d.leave) {
+      if (['contract-offer', 'visit', 'job', 'other'].includes(c.what) || times) { stop(`${c.text} Not one of the decisions made for you: over to you.`); break; }
+      out.left.push(d.leave);
+    }
+    progress(`Match ${out.played.length}${count >= SIM.max ? '' : ` of ${count}`}: ${d.done ?? 'carrying on'}`, out);
+  }
+  out.ms = now() - t0;
+  return out;
+}
+
+/** The Result box lines for a batch: what was played, the decisions made, and why it stopped. */
+export function simLines(out, count, season = false) {
+  const lines = [`Sim the next matches: ${out.played.length} ${season ? 'played of the rest of the season' : `of ${count} played`} in ${Math.round(out.ms / 1000)} s.`];
+  out.played.forEach((m, i) => lines.push(`${i + 1}. ${m.text}`));
+  if (out.decisions.length) { lines.push('Decisions made for you:'); for (const d of out.decisions) lines.push(`- ${d}`); }
+  if (out.left.length) { lines.push('Left for you (they did not hold up Continue):'); for (const d of [...new Set(out.left)]) lines.push(`- ${d}`); }
+  if (out.stopped) lines.push(`Stopped: ${out.stopped}`);
+  return lines;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Scorebook (docs/developers/FINDINGS.md section 13): the mod's own copy of every final score the career holds, so past seasons
@@ -1475,6 +1723,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
   settings.stayYoungAge = validStayYoungAge(config.stayYoungAge) ? config.stayYoungAge : 25;
   settings.keepHappy = config.keepHappy === true;
   settings.stickToTactic = config.stickToTactic === true;
+  settings.simDecisions = config.simDecisions === true;
   try {
     const raw = storage?.getItem(SETTINGS_KEY);
     if (raw) {
@@ -1490,6 +1739,7 @@ export function loadSettings(storage, config = BUILT_IN_CONFIG) {
       if (validStayYoungAge(saved?.stayYoungAge)) settings.stayYoungAge = saved.stayYoungAge;
       if (typeof saved?.keepHappy === 'boolean') settings.keepHappy = saved.keepHappy;
       if (typeof saved?.stickToTactic === 'boolean') settings.stickToTactic = saved.stickToTactic;
+      if (typeof saved?.simDecisions === 'boolean') settings.simDecisions = saved.simDecisions;
     }
   } catch { /* unreadable: defaults */ }
   return settings;
@@ -1510,7 +1760,7 @@ export function saveSetting(storage, key, value, config = BUILT_IN_CONFIG) {
     const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
     if (!validStayYoungAge(n)) return { ok: false, error: `The age must be a whole number from ${STAY_YOUNG_AGES[0]} to ${STAY_YOUNG_AGES[1]}.` };
     clean = n;
-  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung' || key === 'keepHappy' || key === 'stickToTactic') {
+  } else if (SWITCHES.includes(key) || key === 'curseOpponent' || key === 'stayYoung' || key === 'keepHappy' || key === 'stickToTactic' || key === 'simDecisions') {
     if (typeof value !== 'boolean') return { ok: false, error: `${key} must be on or off` };
     clean = value;
   } else if (LEVEL_SETTINGS.includes(key)) {
@@ -1900,6 +2150,8 @@ function mountPanel(config) {
   const bk = { query: '', clubId: null, season: null, career: '', seasons: null, asked: '', key: '', rows: null };
   // Bulk edit: the clubs the sheet is for (null: all), the search for a league or country, and the undo store.
   const bulk = { scope: null, query: '', busy: false, undo: null, hasUndo: null };
+  // Sim the next matches: running or not, Stop asked, the progress line, and the number typed in the box.
+  const sim = { busy: false, stop: false, progress: '', count: '' };
   const undoDb = () => (bulk.undo ??= (() => { try { return typeof indexedDB !== 'undefined' ? indexedUndoDb() : memoryUndoDb(); } catch { return memoryUndoDb(); } })());
   let names = loadSettings(storage, config);
   let curseName = names.curseLastName, blessName = names.blessLastName;
@@ -2067,6 +2319,44 @@ function mountPanel(config) {
     root.append(h('div', { class: 'row' },
       h('span', { class: 'muted' }, own ? `${own.name}: ${money(own.budget)}` : 'No club'),
       h('button', { class: 'cash', onclick: () => ask(`Ca-ching: set ${own?.name ?? 'your club'}'s money to ${money(config.cachingTarget)}?${firstEditWarning()}`, () => runCaching(store(), config)) }, 'Ca-ching')));
+
+    // Sim the next matches: buttons and a number box (no native select), Stop between matches, the decisions switch.
+    root.append(h('h3', {}, 'Sim the next matches'));
+    if (sim.busy) {
+      root.append(h('div', { class: 'row' }, h('span', { id: 'wlfm-sim-progress', style: 'flex:1' }, sim.progress),
+        h('button', { id: 'wlfm-sim-stop', type: 'button', class: 'curse', onclick: () => { sim.stop = true; render(); } }, sim.stop ? 'Stopping...' : 'Stop')),
+      h('div', { class: 'muted' }, sim.stop ? 'Stopping after the match being played.' : 'Stop takes effect between matches.'));
+    } else {
+      const left = s ? matchesLeft(s) : 0;
+      const start = (n, season) => {
+        const now = store(), b = simBlock(now);
+        if (b) return report({ lines: [b] });
+        if (!Number.isInteger(n) || n < 1 || n > SIM.max) return report({ lines: [`Type a number of matches from 1 to ${SIM.max}.`] });
+        const decide = names.simDecisions === true;
+        ask(`Play ${season ? `the rest of the season (${matchesLeft(now)} matches in the calendar now, more if cup rounds are drawn)` : n === 1 ? 'your next match' : `your next ${n} matches`} as instant results?`
+          + `\n${decide ? 'Decisions that hold up Continue are made for you (your squad and your job are kept); anything else stops the run.' : 'The run stops at every decision, with the reason.'}`
+          + (!season && !decide && n > matchesLeft(now) ? "\nWithout \"Make the decisions for me\" it stops at the season's last match." : ''), () => {
+          sim.busy = true; sim.stop = false; sim.progress = season ? 'Starting: the rest of the season...' : `Starting: ${n} match${n === 1 ? '' : 'es'}...`;
+          const compName = id => (typeof globalThis.__wlfModCompName === 'function' ? globalThis.__wlfModCompName(id) : id);
+          return simMatches(store(), { count: n, decide, seasonEnd: season || !decide, compName, shouldStop: () => sim.stop,
+            progress: (text, out) => { sim.progress = text; ui.lines = simLines({ ...out, ms: 0 }, n, season).slice(1); render(); } })
+            .then(out => { sim.busy = false; sim.stop = false; return { lines: simLines(out, n, season) }; }, e => { sim.busy = false; sim.stop = false; throw e; });
+        });
+      };
+      root.append(h('div', { class: 'row' }, [1, 3, 5, 10].map(n => h('button', { id: `wlfm-sim-${n}`, type: 'button', onclick: () => start(n, false) }, String(n))),
+        h('button', { id: 'wlfm-sim-season', type: 'button', onclick: () => (left ? start(SIM.max, true) : report({ lines: ['No matches are left this season.'] })) }, 'Rest of season')),
+      h('div', { class: 'row' }, h('input', { id: 'wlfm-sim-count', type: 'number', min: 1, max: SIM.max, step: 1, value: sim.count, placeholder: 'Matches', oninput: e => { sim.count = e.target.value; } }),
+        h('button', { id: 'wlfm-sim-go', type: 'button', onclick: () => start(Number(String(sim.count).trim()), false) }, 'Play')),
+      h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Make the decisions for me'),
+        [false, true].map(v => h('button', { id: `wlfm-sim-dec-${v}`, type: 'button', class: `lvl${names.simDecisions === v ? ' sel' : ''}`, 'aria-pressed': String(names.simDecisions === v), onclick: () => {
+          const r = saveSetting(storage, 'simDecisions', v, config);
+          if (r.ok) names = r.settings; else ui.settingsMsg = r.error;
+          render();
+        } }, v ? 'On' : 'Off'))),
+      h('div', { class: 'muted' }, 'Plays your next matches as instant results, moving the calendar between them like Continue, and lists the scores in Result. With "Make the decisions for me" on, it picks your team, fills in registration, accepts your own new contract, finishes a signing you agreed and turns down offers for your players, and stops on anything else.'));
+      const sb = s ? simBlock(s) : null;
+      if (sb && !block) root.append(h('div', { class: 'muted' }, sb));
+    }
 
     // Player search
     root.append(h('h3', {}, 'Find a player'));

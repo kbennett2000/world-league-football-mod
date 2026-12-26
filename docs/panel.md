@@ -32,6 +32,15 @@ edited careers earn no achievements. See [Your saves and safety](saves-and-safet
 At the top, under **Your club**, you see your club's name and money, and a **Ca-ching** button. It sets your club's money to
 €2,000,000,000, the most the game allows. If your club already has that much, nothing happens.
 
+## Sim the next matches (coming in the next version)
+
+Not in the 1.1.0 download yet. Under **Your club**, the buttons **1**, **3**, **5**, **10** and **Rest of season** play that many of
+your next matches as instant results. The box with **Play** next to it takes any number from 1 to 99. While it runs, the panel shows
+which match it is on and a **Stop** button, and each score appears in **Result**. Without **Make the decisions for me** it stops at
+every decision and at the season's last match. With it on, it picks your team with the game's Quick XI (your tactic stays), fills
+in registration with the game's own suggestion, accepts a new contract for you, finishes a signing you had already agreed and turns
+down offers for your players. It stops on anything else, and the number box can then go past the end of the season.
+
 ## Find a player, then bless or curse them
 
 1. Under **Find a player**, type at least two letters of the player's name. Accents don't matter.
