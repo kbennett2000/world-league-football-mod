@@ -25,6 +25,18 @@ have to do anything. Each time you start the game from Steam:
 the game without the mod, and shows a notification saying why (see below). If it can't *update* an older mod, the game starts
 with the mod it already had, and the notification is titled **mod not updated**.
 
+## When a game update changes only part of what the mod uses
+
+Some features depend on smaller parts of the game: **Mark my inbox read after each match** (with **Make the decisions for me**),
+the **logo preview**, **Team injure**, **Bulk edit teams**, and the scorebook's copy at the season change. If a game update
+changes one of those parts, the mod leaves just that feature out and installs everything else. The panel then shows a plain line
+at the top, for example "Bulk edit teams is off because the game changed.", and the game's log gets one line starting with
+`[wlf-mod]`. Look for a newer version of the mod to get the feature back.
+
+Only a change to the core keeps the whole mod out: the match day hooks and boost, the bless and curse, the panel, the match day
+extras, instant results, Stick to my tactic, Sim the next matches, Stay young and Keep everyone happy. Then you get the
+notification below, and the game starts without the mod.
+
 ## The notification
 
 If something goes wrong, a notification titled **World League Football mod: mod not applied** appears. On Windows it shows in

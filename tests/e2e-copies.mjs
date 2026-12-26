@@ -497,8 +497,7 @@ async function main() {
     ['game-b2', 'case"club.cash":', 'case"club.money":', /club money action: expected exactly 1/],
     ['game-b3', P.ADVANCE_ANCHOR, 'static*advanceCalendarToParts(a,t=!1){', /calendar advance anchor: expected exactly 1/],
     ['game-b4', P.AFTER_MATCH_ANCHOR, 'static adoptLiveResults(a,t,o){', /after-match anchor: expected exactly 1/],
-    ['game-b5', 'wlf-crestbox', 'wlf-crestframe', /club crest box: expected exactly 1/],
-    ['game-b6', '.includes(a.injury)?', '.has(a.injury)?', /team injury: expected exactly 1 player.injure check, found 0/],
+    ['game-b7', 'static liveMatchSetup(', 'static liveMatchSetupX(', /match day extras left out: expected exactly 1 of "static liveMatchSetup\("/],
   ]) {
     const B = await brokenFixture(name, from, to);
     const b0 = await shaPair(B);
@@ -508,6 +507,21 @@ async function main() {
     check(r.code === 3 && expect.test(r.out), `(5) apply refuses on a missing anchor (${to.slice(0, 24)})`, r.out.trim().split('\n').slice(0, 3).join(' / '));
     check(JSON.stringify(await shaPair(B)) === JSON.stringify(b0), '(5) ... and the game files are unchanged');
     check(!fs.existsSync(path.join(ROOT, `work-${name}`)), '(5) ... and its scratch folder was removed');
+    fs.rmSync(B.game, { recursive: true, force: true });
+  }
+
+  // (5c) only the core keeps the mod out: a feature whose part of the game changed is left out by itself, the rest installs and verifies.
+  for (const [name, from, to, feature] of [
+    ['game-c1', 'wlf-crestbox', 'wlf-crestframe', 'logos'],
+    ['game-c2', '.includes(a.injury)?', '.has(a.injury)?', 'injury'],
+    ['game-c3', 'case"club.rivals":', 'case"club.rivalz":', 'bulk'],
+  ]) {
+    const B = await brokenFixture(name, from, to);
+    r = run('apply', '--game', B.game, '--backup', path.join(ROOT, `backup-${name}`), '--work', path.join(ROOT, `work-${name}`));
+    const v = r.code === 0 ? run('verify', '--game', B.game) : { code: -1, out: '' };
+    const panel = asar.extractFile(path.join(B.game, 'resources', 'app.asar'), 'dist/assets/wlf-mod.js').toString('utf8');
+    check(r.code === 0 && r.out.includes(`${P.FEATURES[feature]}: left out, the game changed`) && v.code === 0 && Object.keys(P.panelOff(panel)).join() === feature,
+      `(5) a changed ${feature} part leaves only ${feature} out; the rest installs and verifies`, r.out.trim().split('\n').filter(l => /left out/.test(l)).join(' / '));
     fs.rmSync(B.game, { recursive: true, force: true });
   }
 

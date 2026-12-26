@@ -20,7 +20,7 @@ const SAMPLES = {
 };
 
 /** The main script: a class with the anchored methods and flags, and the other checked texts in a comment. */
-export function mainScript({ renameAnchor = null } = {}) {
+export function mainScript({ renameAnchor = null, drop = [] } = {}) {
   const inClass = new Set([...ONCE_IN_CLASS, P.HOOK_ANCHOR, P.ADVANCE_ANCHOR, P.SETTLE_ANCHOR, P.AFTER_MATCH_ANCHOR, P.STORE_ANCHOR, 'static liveEditStatus(){', 'static nextUserMatch(', 'static notify(){', 'static currentDate(']);
   const rest = P.MAIN_CHECKS.map(([what, text]) => typeof text === 'string' ? text : SAMPLES[what]).filter(t => !inClass.has(t));
   let src = `class Store{${ONCE_IN_CLASS.join('')}static state=null;static date="2030-01-01";
@@ -33,13 +33,22 @@ ${P.HOOK_ANCHOR}return!0}
 ${P.ADVANCE_ANCHOR}return a}
 ${P.SETTLE_ANCHOR}return!0}
 ${P.AFTER_MATCH_ANCHOR}return!1}
+static runEngine(a,t,o){return null}
+static liveMatchSetup(a="watch"){return null}
+static playMatchWithoutScreen(){return!1}
+static holidayStep(c,u){this.completeLiveMatch(c.fixture.id,qe(u,c.resume),!1)}
+static bannedMatchPlayed(a){const t=this.nextUserMatch();const r={},s=null;const i=qe(r,s);if(!i)return null;return i}
 }
+function qe(e,a){const i={...e.home},l={...e.away},c=[{input:i},{input:l}],ca=x=>({pass:0});let _a=[ca(c[0]),ca(c[1])];const je=(ze,va,ga)=>{const Nt=_a[ze],rt=_a[1-ze],kt=va[ze].attack-va[1-ze].defence;return 1};return{score:[je(0,[{attack:1,defence:1},{attack:1,defence:1}]),0]}}
+class Eng{setTactics(a,t,o=!0,n="manager"){return!0}}
 /* ${rest.join('\n   ')} */
 const moneyCap=2e9,unused=0;
 const injuryKinds=["hamstring","knee"],injuryMaxDays=210,lang="en";function dictFor(t){return null}function tr(e,a,t=lang){const o=dictFor(t),n=t==="tr"?1:0;return{"health.kind.hamstring":"Hamstring injury","health.kind.knee":"Knee injury"}[e]??e}function injure(e,a,t){return injuryKinds.includes(a.injury)?inRange(a.days,[1,injuryMaxDays])?1:0:0}function inRange(v,[a,b]){return v>=a&&v<=b}
-export{Store};
+export{Store,qe as ru};
 `;
   if (renameAnchor) src = src.split(renameAnchor).join(renameAnchor.replace(/\(/, 'Renamed('));
+  // drop: the named checks of P.MAIN_CHECKS are missing from this game (as after an update that changed them)
+  for (const what of drop) { const c = P.MAIN_CHECKS.find(x => x[0] === what); src = src.split(typeof c[1] === 'string' ? c[1] : SAMPLES[what]).join(''); }
   return src;
 }
 
@@ -53,7 +62,7 @@ function exeBytes(headerHash, prefix = null) {
 }
 
 /** Builds a synthetic game in `dir`. Returns P.paths(dir). */
-export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = null, build = 'a', exePrefix = null } = {}) {
+export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = null, drop = [], build = 'a', exePrefix = null } = {}) {
   const src = `${dir}.src`;
   fs.rmSync(src, { recursive: true, force: true });
   const w = (rel, text) => { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
@@ -62,7 +71,7 @@ export async function makeGame(dir, { version = '9.9.9-test', renameAnchor = nul
   w('electron/stadiumConvert/convert.cjs', `// synthetic unpacked file (${build})\nmodule.exports = 1;\n`);
   w('dist/index.html', `<!doctype html>\n<html>\n  <head>\n    <script type="module" crossorigin src="/assets/index-T3stInd${build}.js"></script>\n  </head>\n  <body></body>\n</html>\n`);
   w(`dist/assets/index-T3stInd${build}.js`, `import'./main-T3stMain.js';\n// ${build}\n`);
-  w('dist/assets/main-T3stMain.js', mainScript({ renameAnchor }) + `// build ${build}\n`);
+  w('dist/assets/main-T3stMain.js', mainScript({ renameAnchor, drop }) + `// build ${build}\n`);
   w(`dist/assets/WorldEditor-T3stEd${build}.js`, 'export const kinds=[{kind:"player.set"},{kind:"player.injure"}];\n');
   const d = P.paths(dir);
   fs.mkdirSync(path.dirname(d.asar), { recursive: true });
