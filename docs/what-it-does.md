@@ -97,6 +97,15 @@ last, extra time included, whatever the score, a red card or a substitution, in 
 results. If you change it yourself during the match, your new choice is the one that sticks. Only your team; the other club still
 changes its own.
 
+## Sim the next matches (coming in the next version; only when you use it)
+
+Not in the 1.1.0 download yet. Buttons in the panel play your next 1, 3, 5 or 10 matches, the rest of the season, or a number you
+type, one after another as instant results. Between matches the calendar moves on the way **Continue** does, and everything the mod
+does on a match day runs for each match, as when you play it yourself. The scores are listed in the panel's Result box. The run
+stops with a plain reason whenever the game wants a decision from you, and **Stop** ends it after the match being played. With
+**Make the decisions for me** on, it makes the decisions that hold up Continue for you, keeping your squad and your job, and stops on
+anything else. It lists every decision it made. A batch of 10 takes about 3 minutes and a whole season about 20. Almost all of that is the game moving its calendar and working out the other matches, as when you press Continue yourself.
+
 ## Keep this club miserable (coming in the next version; only for the clubs you pick)
 
 Not in the 1.1.0 download yet. Pick any club in the panel and switch **Keep this club miserable** on: every first-team player there

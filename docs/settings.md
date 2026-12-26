@@ -24,6 +24,7 @@ the **panel in the game**, and the **settings file**.
 | Scorebook (next version) | on | Keeps the mod's own copy of every result so past seasons can be looked up in the panel. It only reads the career. `"scorebook"` in the file. | Panel or file |
 | Keep everyone happy (next version) | off | No player at your club stays unsettled, in a dispute or on a transfer request. `"keepHappy"` in the file. | Panel or file |
 | Stick to my tactic all match (next version) | off | Your team keeps the tactic you picked for the whole match, whatever the score; only a change you make yourself replaces it. `"stickToTactic"` in the file. | Panel or file |
+| Make the decisions for me (next version) | off | When the panel's **Sim the next matches** runs, the decisions that hold up Continue are made for you (team, registration, your own contract, a signing you agreed, offers for your players turned down); off, it stops at every decision. `"simDecisions"` in the file. | Panel or file |
 | Keep this club miserable (next version) | none | Chosen club by club in the panel's club box and remembered per career, not in the settings file. | Panel only |
 | Include reputation | on | On: bless sets reputation to 100 and curse sets it to 0. Off: reputation is left as it is. | File only |
 | Ca-ching amount | €2,000,000,000 | What Ca-ching sets your club's money to. 2,000,000,000 is the most the game allows. | File only |

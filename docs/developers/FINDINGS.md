@@ -843,3 +843,68 @@ his match days kept its squad (31, then 32 players after a signing) with nobody 
 
 **Where it is kept.** Per career (`careerSeed`) in the mod's own settings storage (`wlf-mod-miserable`), so it survives restarting
 the game. Turning a club off settles its players with `player.settle`.
+
+## 17. Sim the next matches: the game's Continue walk, its stops, and the decisions (added for the next version)
+
+**Which loop.** The game has two loops that move the calendar by itself. The holiday loop (`holidayWalk`) plays matches with the
+quick engine, but it is a mode of its own: the assistant answers letters and, by default, sells players (`transfers: SELL_ONLY`),
+and it ends with a holiday report. Continue (`continueStepwise` → `advanceCareerStepwise` → `walkStepwise`) walks day by day to
+the next match day of his club and stops by itself on anything that needs him, setting `progressStop`. The mod drives Continue:
+one call per step, as the button does (after `clearWalkStop`, inside the game's own `guardedStep`, which restores the last save if a
+step throws). On a match day it plays the match exactly as the Instant result button does: `liveMatchSetup`, `beginLiveMatch(…,
+quick)`, the quick engine through `__wlfModQuickRun` with his side coached by the assistant (`aiCoach`, plan Go with the flow),
+`holdForLiveScreen`, `completeLiveMatchInSlices` in `guardedStep`, then `releaseLiveScreen`. A touchline ban goes through the game's
+`playBannedMatch`, as the holiday loop does. So the match-day reset (fired by the calendar advance), the match day extras, Stick to
+my tactic, the inbox step and the scorebook all run per match with no new hook, and the game saves as after any match.
+
+**The stops (the list of decisions).** `progressStop.kind` is `DAY` or `MATCH_DAY` on a normal stop. Anything else is a decision:
+`MESSAGE` (a letter: `messageId`), `OFFER` (an offer for one of his players: `offer:<id>`), `CONTRACT_OFFER` (a signing whose fee is
+agreed waits for him to offer the player a contract), `VISIT` (someone at his office door), `JOB_OFFERS`, and `WATCH_MATCH` /
+`PUNDIT_MATCH` (studio careers). The walk picks them in a fixed order (`waitingStop`, `dayStop`, `matchModeStop`): deadline day,
+registration, his own final contract renewal, a contract offer, a deal decision, a letter (`xle`), a deal reply, a visit, an offer.
+Most stops are shown once (the game marks them `stopped`); some hold up Continue until dealt with: picking the starting eleven
+(`TACTICS_TOUR` / `PICK_ELEVEN` while `elevenToPick`), registration due, offers for his players, his own final contract renewal and a
+signing the player has agreed (`DEAL_PLAYER_REPLY` with `SIGN_CONFIRM`). The mod tells them apart by calling Continue again: a stop
+that comes back on the same day is holding Continue up.
+
+**What the mod does with each.** Letters with no buttons are marked read (as opening them does). With "Make the decisions for me"
+off, any other stop ends the run with its reason. With it on, the mod uses the game's own actions:
+- the eleven: `quickEleven` (the game's Quick XI: lineup and bench only, formation and tactic kept)
+- registration: `autoRegister` / `autoRegisterEuro`, then the letter's confirm action
+- his new contract: the letter's `ACCEPT_RENEWAL`
+- a signing the player agreed: `SIGN_CONFIRM`
+- offers for his players: `rejectTransferOffer`
+- an option to buy a loan player: `declineLoanOption`
+- deadline day: `markDeadlineDayPrompted` (not following it hour by hour)
+
+A letter with buttons that does not hold up Continue (friendlies, the preseason camp, an agent, a press invite) is left unanswered
+and listed. A contract offer still to make, a visit, a job offer or anything else stops the run. So does an action the game refuses,
+or a stop that comes back after its action: the run never guesses and never loops.
+
+**Before kick-off.** The game's Continue button won't start a match while a registration letter still waits for its confirm
+(`WJ`), so the mod checks for one first and treats it like the registration stop.
+
+**Season end.** "Rest of season" plays on until his last match up to 30 June of the season year (cup rounds drawn on the way
+included) and stops there. Without
+the decisions switch, the number box stops there as well. With it on, the number box goes on through the game's own season change
+(Continue runs `advanceToNextSeasonInSlices` by itself).
+
+**Time and the window.** Measured on a made-up career through the real game code (headless), with the switch on, from 1 July:
+- **Season:** 53 matches in 19 minutes 40 seconds, the whole 2026-27 season (league, cup and World League) and into the next. That is
+  22 s a match.
+- **Batches of 10:** 2½ to 3½ minutes in the season. The first, which also walks through the summer, took 5.
+- **The match itself:** 6–35 ms in the quick engine. The rest is the game's own work: the Continue walk, 20–26 s between match
+  days, and its result processing (`completeLiveMatchInSlices`), 1.5–7.5 s.
+- **The window:** the walk yields every day and never kept the window waiting longer than 1 s. The game's result processing holds it
+  for up to about 10 s at a time, the same pause as an Instant result pressed by hand.
+
+The run made these decisions in that season:
+- the starting eleven, once
+- league registration, twice
+- turned down 17 offers for his players
+
+It left these unanswered (they don't hold up Continue): friendlies, the preseason camp, agents, press invites, a personal sponsor,
+the academy, a crowd decision, contract reminders and a job approach. It stopped at the board's final renewal on 1 July: the game's
+`resolveInboxAction` returns nothing for `ACCEPT_RENEWAL` and only marks the letter answered, which the first version read as a
+refusal. The mod now judges a letter's button by the letter being answered (and, for the renewal, by his contract being longer).
+Checked on the real game code: the board's final renewal is accepted and his contract runs two more seasons.
