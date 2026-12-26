@@ -195,3 +195,72 @@ test('keep everyone happy runs before stay young; a refused or throwing player s
     assert.equal(u.sent.length, 0, label);
   }
 });
+
+// Keep this club miserable (FINDINGS 16).
+function clubs() {
+  const make = (club, n) => Array.from({ length: n }, (_, i) => ({ id: `${club}${i}`, name: `${club} ${i}`, morale: 80 }));
+  const players = { me: make('m', 3), ai: make('a', 4), other: make('o', 2) };
+  const sent = [];
+  const store = {
+    state: { careerSeed: 42, userTeamId: 'me', teams: [{ id: 'me', name: 'Harbour Town' }, { id: 'ai', name: 'Millbrook' }, { id: 'other', name: 'Oak Vale' }], playersMap: players },
+    liveEditStatus: () => ({ block: null }),
+    liveEdit(a) {
+      sent.push(a);
+      const p = Object.values(players).flat().find(q => q.id === a.id);
+      if (!p) return { success: false, key: 'ledit.error.notFound' };
+      if (a.kind === 'player.set') { if (!(a.morale >= 10 && a.morale <= 100)) return { success: false, key: 'ledit.error.value' }; p.morale = a.morale; return { success: true }; }
+      if (a.kind === 'player.settle') { if (!p.unsettled && !p.transferRequest) return { success: false, key: 'ledit.player.error.settled' }; p.unsettled = false; delete p.unsettledReason; return { success: true }; }
+      return { success: false, key: 'ledit.error.unknown' };
+    },
+  };
+  return { store, players, sent };
+}
+test('keep miserable: per career, survives a reload of the storage, any club, on and off', () => {
+  const st = memory(), s = { careerSeed: 42 };
+  assert.deepEqual(mod.miserableClubs(st, s), []);
+  mod.setMiserable(st, s, 'ai', true); mod.setMiserable(st, s, 'me', true); mod.setMiserable(st, s, 'ai', true);
+  assert.deepEqual(mod.miserableClubs(st, s), ['ai', 'me']);
+  assert.deepEqual(mod.miserableClubs(st, { careerSeed: 7 }), [], 'another career has its own list');
+  assert.deepEqual(mod.miserableClubs(memory({ [mod.MISERABLE_KEY]: st.getItem(mod.MISERABLE_KEY) }), s), ['ai', 'me'], 'kept in storage');
+  mod.setMiserable(st, s, 'ai', false);
+  assert.deepEqual(mod.miserableClubs(st, s), ['me']);
+  assert.deepEqual(mod.miserableClubs(memory({ [mod.MISERABLE_KEY]: 'not json' }), s), []);
+});
+test('keep miserable: lowest morale through the editor, unsettled, never a transfer request; only the chosen clubs; again on match days; off settles them', () => {
+  const { store, players, sent } = clubs(), st = memory();
+  mod.setMiserable(st, store.state, 'ai', true);
+  const lines = [];
+  const r = mod.runMiserableAll(store, st, { log: { info: l => lines.push(l), warn: l => lines.push(l) } });
+  assert.deepEqual(r, { changed: 4, text: 'keep miserable 4', warn: false });
+  assert.ok(players.ai.every(p => p.morale === 10 && p.unsettled === true && p.unsettledReason.key === 'request.why.DISPUTE' && !p.transferRequest));
+  assert.ok(players.me.every(p => p.morale === 80 && !p.unsettled) && players.other.every(p => p.morale === 80 && !p.unsettled), 'other clubs untouched');
+  assert.ok(sent.every(a => a.kind === 'player.set' && Object.keys(a).join() === 'kind,id,morale'), 'morale only, through the editor');
+  assert.deepEqual(lines, ['[wlf-mod] keep miserable: Millbrook: 4 made miserable']);
+  // The game takes "unsettled" away and morale recovers; a new signing arrives. The next match day puts it all back.
+  players.ai[0].unsettled = false; players.ai[1].morale = 45; players.ai.push({ id: 'a9', name: 'New signing', morale: 90 });
+  assert.equal(mod.runMiserableAll(store, st, { log: quiet }).changed, 3);
+  assert.ok(players.ai.every(p => p.morale === 10 && p.unsettled));
+  assert.equal(mod.runMiserableAll(store, st, { log: quiet }).changed, 0, 'nothing to do the same day');
+  // Off: settled again with the game's own action.
+  mod.setMiserable(st, store.state, 'ai', false);
+  sent.length = 0;
+  assert.equal(mod.settleClub(store, 'ai'), 5);
+  assert.ok(sent.every(a => a.kind === 'player.settle') && players.ai.every(p => !p.unsettled));
+  assert.equal(mod.runMiserableAll(store, st, { log: quiet }), null, 'no club chosen: nothing');
+  store.state.pendingMatch = { fixtureId: 'f' };
+  mod.setMiserable(st, store.state, 'ai', true);
+  assert.match(mod.runMiserableAll(store, st, { log: quiet }).text, /^keep miserable skipped/);
+});
+test('keep miserable on his own club wins over Keep everyone happy and the match-day morale step (it runs after the bless)', () => {
+  const { store, players } = clubs(), st = memory();
+  mod.saveSetting(st, 'keepHappy', true, CONFIG); mod.saveSetting(st, 'preMatchBless', false, CONFIG);
+  mod.setMiserable(st, store.state, 'me', true);
+  players.me[0].unsettled = true;
+  assert.equal(mod.runSquadFirst(store, { id: 'f' }, CONFIG, st, { log: quiet }).changed, 0, 'keep happy does not settle his miserable club');
+  assert.equal(players.me[0].unsettled, true);
+  const t = {}; mod.installPreMatch(t, CONFIG, st);
+  for (const p of players.me) p.morale = 100; // the game's morale step, just before
+  const info = console.info; console.info = () => {};
+  try { t.__wlfModPreMatch(store, { id: 'f' }); } finally { console.info = info; }
+  assert.ok(players.me.every(p => p.morale === 10 && p.unsettled), 'back to the lowest after the morale step');
+});

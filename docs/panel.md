@@ -106,6 +106,12 @@ same kind of score as a quick sim, in a split second. A fourth row, **Stick to m
 for the whole match: your assistant no longer switches it to defending when you are well ahead. Only a change you make yourself
 replaces it.
 
+## Keep this club miserable (coming in the next version)
+
+Not in the 1.1.0 download yet. In a club's box, next to **Team curse**, **Team bless** and **Team injure**, the row **Keep this club
+miserable** has **Off** and **On**. On keeps every first-team player there at the lowest morale and unsettled, now and on every match
+day. The clubs that are on are listed under **Kept miserable**, each with a **Turn off** button, which settles their players again.
+
 ## Stay young (coming in the next version)
 
 Not in the 1.1.0 download yet. Under **Settings**, tick **Stay young: keep my players at age** and type the age in the box next to

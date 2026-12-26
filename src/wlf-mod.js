@@ -278,6 +278,77 @@ export function runKeepHappy(store) {
   return { changed: done.length, line: `keep everyone happy: ${parts.join('; ')}`, warn: refused.length > 0 };
 }
 
+// Keep this club miserable (FINDINGS 16): every first-team player of each chosen club kept at the game's lowest morale (10, through
+// the editor's player.set, so the career is marked edited as by any editor change) and unsettled (the game has no editor action that
+// unsettles a player, so the flag is set on the player with the game's own reason "Fallen out with the club"). Never a transfer
+// request, so the club doesn't empty out. The game takes "unsettled" away by itself after a while; the mod puts it back on each of his
+// match days (after the game's own morale step and the pre-match bless) and once straight away. The chosen clubs are kept per career
+// in the mod's settings storage. Turning a club off settles its players with the game's own action (player.settle).
+export const MISERABLE_KEY = 'wlf-mod-miserable';
+export const MISERABLE = { morale: 10, reason: 'request.why.DISPUTE' };
+/** The clubs kept miserable in this career (ids). */
+export function miserableClubs(storage, state) {
+  const career = careerKey(state);
+  if (!career) return [];
+  try { const all = JSON.parse(storage?.getItem(MISERABLE_KEY) ?? '{}'); return Array.isArray(all?.[career]) ? all[career].filter(id => typeof id === 'string') : []; } catch { return []; }
+}
+/** Turns one club on or off for this career. Returns the new list. */
+export function setMiserable(storage, state, clubId, on) {
+  const career = careerKey(state);
+  if (!career || typeof clubId !== 'string') return [];
+  let all = {};
+  try { all = JSON.parse(storage?.getItem(MISERABLE_KEY) ?? '{}') ?? {}; } catch { all = {}; }
+  const now = new Set(Array.isArray(all[career]) ? all[career] : []);
+  if (on) now.add(clubId); else now.delete(clubId);
+  if (now.size) all[career] = [...now]; else delete all[career];
+  storage?.setItem(MISERABLE_KEY, JSON.stringify(all));
+  return [...now];
+}
+/** Makes every first-team player of one club miserable now: {changed, line, warn}. Each player on his own. */
+export function runMiserable(store, clubId) {
+  const state = store?.state, club = (state?.teams ?? []).find(t => t.id === clubId);
+  if (!club) return { changed: 0, line: null };
+  let changed = 0; const refused = [];
+  for (const p of state.playersMap?.[clubId] ?? []) {
+    if (!p || typeof p.id !== 'string') continue;
+    let did = false;
+    if ((p.morale ?? 100) > MISERABLE.morale) {
+      const r = safeEdit(store, { kind: 'player.set', id: p.id, morale: MISERABLE.morale });
+      if (r?.success) did = true; else { refused.push(`${p.name ?? p.id}: ${describeResult(r)}`); continue; }
+    }
+    if (!p.unsettled) { p.unsettled = true; p.unsettledReason = { key: MISERABLE.reason }; did = true; }
+    if (did) changed++;
+  }
+  const parts = [`${club.name}: ${changed} made miserable`];
+  if (refused.length) parts.push(`not changed: ${refused.join('; ')}`);
+  return { changed, line: changed || refused.length ? `keep miserable: ${parts.join('; ')}` : null, warn: refused.length > 0 };
+}
+/** Settles every unsettled player of one club with the game's own action (when a club is turned off). */
+export function settleClub(store, clubId) {
+  let done = 0;
+  for (const p of store?.state?.playersMap?.[clubId] ?? []) {
+    if (!p || !unhappyReasons(p).length) continue;
+    if (safeEdit(store, { kind: 'player.settle', id: p.id })?.success) done++;
+  }
+  return done;
+}
+/** Every chosen club made miserable again (on his match days and when one is switched on). Returns {changed, text, warn} or null. */
+export function runMiserableAll(store, storage, { log = console } = {}) {
+  const ids = miserableClubs(storage, store?.state);
+  if (!ids.length) return null;
+  const block = squadStepBlock(store);
+  if (block) return { changed: 0, text: `keep miserable skipped (${block})` };
+  let changed = 0, warn = false;
+  for (const id of ids) {
+    try {
+      const r = runMiserable(store, id);
+      changed += r.changed;
+      if (r.line) { (r.warn ? log.warn : log.info).call(log, `[wlf-mod] ${r.line}`); warn ||= !!r.warn; }
+    } catch (e) { warn = true; try { log.warn(`[wlf-mod] keep miserable ${id}: error ${String(e?.message ?? e).slice(0, 200)}`); } catch { /* no log */ } }
+  }
+  return { changed, text: `keep miserable ${changed}`, warn };
+}
+
 /** Why the squad steps can't run now (no career, editor blocked, a match live or pending), or null. */
 export function squadStepBlock(store) {
   const state = store?.state;
@@ -318,8 +389,9 @@ export function runSquadFirst(store, match, config = BUILT_IN_CONFIG, storage = 
   if (block) return { changed: 0, text: `squad steps skipped (${block})` };
   let changed = 0, warn = false;
   const text = [];
-  // Keep everyone happy first, so the match day's morale step after these can take morale to 100.
-  if (settings.keepHappy) {
+  // Keep everyone happy first, so the match day's morale step after these can take morale to 100. Not when his own club is kept
+  // miserable: that wins.
+  if (settings.keepHappy && !miserableClubs(storage, store?.state).includes(store?.state?.userTeamId)) {
     try {
       const r = runKeepHappy(store);
       changed += r.changed;
@@ -345,7 +417,12 @@ export function installSquadFirst(target, config = BUILT_IN_CONFIG, storage = nu
 
 /** Registers the pre-match bless where the patched game looks for it (globalThis.__wlfModPreMatch). */
 export function installPreMatch(target, config = BUILT_IN_CONFIG, storage = null) {
-  target.__wlfModPreMatch = (store, match) => runPreMatchBless(store, match, config, storage);
+  // Keep miserable runs last of the match day's steps, after the game's morale step and the bless, so it wins over both for his club.
+  target.__wlfModPreMatch = (store, match) => {
+    let n = runPreMatchBless(store, match, config, storage) | 0;
+    try { n += runMiserableAll(store, storage)?.changed ?? 0; } catch (e) { try { console.warn(`[wlf-mod] keep miserable: error ${String(e?.message ?? e).slice(0, 200)}`); } catch { /* no console */ } }
+    return n;
+  };
 }
 
 /** The liveEdit action for ca-ching: the user's club's money set to the target (2,000,000,000), or a reason it is not needed. */
@@ -2042,8 +2119,38 @@ function mountPanel(config) {
           ask(`Team bless: bless all ${players.length} players of ${club.name} (last name "${c.lastName}", aggression ${names.blessAggression})?${firstEditWarning()}`, () => runTeam(store(), club.id, 'bless', blessName, effectiveConfig(config, names)));
         } }, 'Team bless')),
         injuryRow(club, players),
+        (() => {
+          const on = miserableClubs(storage, state).includes(club.id), own = club.id === state.userTeamId;
+          return h('div', {},
+            h('div', { class: 'row' }, h('span', { style: 'flex:1' }, 'Keep this club miserable'),
+              [false, true].map(v => h('button', { id: `wlfm-mis-${v ? 'on' : 'off'}`, type: 'button', class: `lvl${on === v ? ' sel' : ''}`, 'aria-pressed': String(on === v), onclick: () => {
+                if (on === v) return;
+                if (v) ask(`Keep ${club.name} miserable: every first-team player at the lowest morale and unsettled, now and on every match day, until you switch it off?${own ? ' This is your own club: it wins over Keep everyone happy and the match-day morale boost.' : ''}${firstEditWarning()}`, () => {
+                  setMiserable(storage, store()?.state, club.id, true);
+                  const r = runMiserable(store(), club.id);
+                  return { lines: [r.line ? `${r.line.replace(/^keep miserable: /, '')}. Put back on every match day.` : `${club.name} is kept miserable.`] };
+                });
+                else ask(`Stop keeping ${club.name} miserable? Its players are settled again with the game's own action.`, () => {
+                  setMiserable(storage, store()?.state, club.id, false);
+                  return { lines: [`${club.name}: no longer kept miserable; ${settleClub(store(), club.id)} players settled.`] };
+                });
+              } }, v ? 'On' : 'Off'))),
+            h('div', { class: 'muted' }, own ? 'Your own club: every first-team player stays at the lowest morale and unsettled; this wins over Keep everyone happy and the match-day morale boost.'
+              : 'Every first-team player there stays at the lowest morale and unsettled, put back on every match day, new signings included.'));
+        })(),
         h('ul', {}, players.map(p => h('li', { class: p.id === ui.playerId ? 'on' : '', onclick: () => { ui.playerId = p.id; render(); } },
           h('span', {}, p.name), h('span', { class: 'muted' }, `${p.position ?? ''} · ${p.rating ?? ''}`))))));
+    }
+
+    // The clubs kept miserable in this career, each with a button to stop.
+    const sad = miserableClubs(storage, state);
+    if (sad.length) {
+      root.append(h('h3', {}, 'Kept miserable'), h('div', { class: 'muted' }, 'These clubs\' players stay at the lowest morale and unsettled.'),
+        h('ul', {}, sad.map(id => h('li', {}, h('span', {}, (state?.teams ?? []).find(t => t.id === id)?.name ?? id),
+          h('button', { id: `wlfm-mis-stop-${id}`, type: 'button', onclick: () => ask(`Stop keeping ${(state?.teams ?? []).find(t => t.id === id)?.name ?? id} miserable? Its players are settled again with the game's own action.`, () => {
+            setMiserable(storage, store()?.state, id, false);
+            return { lines: [`${(state?.teams ?? []).find(t => t.id === id)?.name ?? id}: no longer kept miserable; ${settleClub(store(), id)} players settled.`] };
+          }) }, 'Turn off')))));
     }
 
     if (ui.lines.length) root.append(h('h3', {}, 'Result'), h('div', { class: 'box log' }, ui.lines.join('\n')));
