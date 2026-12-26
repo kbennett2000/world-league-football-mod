@@ -118,19 +118,20 @@ replaces it.
 ## Keep this club miserable (coming in the next version)
 
 Not in the 1.1.0 download yet. In a club's box, next to **Team curse**, **Team bless** and **Team injure**, the row **Keep this club
-miserable** has **Off** and **On**. On keeps every first-team player there at the lowest morale and unsettled, now and on every match
-day. The clubs that are on are listed under **Kept miserable**, each with a **Turn off** button, which settles their players again.
+miserable** has **Off** and **On**. On keeps every first-team player there at the lowest morale and unsettled,
+now, each time the calendar stops moving and on every match day. The clubs that are on are listed under **Kept miserable**, each with a **Turn off** button, which settles their players again.
 
 ## Stay young (coming in the next version)
 
 Not in the 1.1.0 download yet. Under **Settings**, tick **Stay young: keep my players at age** and type the age in the box next to
-it (18 to 40, 25 to start). Any first-team player at your club older than that is set back to it straight away, and again on
-every match day; younger players are left alone. The **Result** box says how many were changed.
+it (18 to 40, 25 to start). Any first-team player at your club older than that is set back to it straight away, and again each
+time the calendar stops moving and on every match day; younger players are left alone. The **Result** box says how many were changed.
 
 ## Keep everyone happy (coming in the next version)
 
 Not in the 1.1.0 download yet. Under **Settings**, tick **Keep everyone happy**. Any player at your club who is unsettled, in a
-dispute or asking to leave is settled straight away and his morale is filled up, and the same happens on every match day.
+dispute or asking to leave is settled straight away and his morale is filled up, and the same happens each time the calendar stops moving and on every match
+day.
 
 ## Scorebook (coming in the next version)
 

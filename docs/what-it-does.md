@@ -109,7 +109,8 @@ anything else. It lists every decision it made. A batch of 10 takes about 3 minu
 ## Keep this club miserable (coming in the next version; only for the clubs you pick)
 
 Not in the 1.1.0 download yet. Pick any club in the panel and switch **Keep this club miserable** on: every first-team player there
-goes to the game's lowest morale and is unsettled, straight away and again on every match day of yours, new signings included,
+goes to the game's lowest morale and is unsettled, straight away, again each time the calendar stops moving (after Continue and
+right after the season change) and on every match day of yours, new signings included,
 until you switch it off. Nobody is put on a transfer request, so the club keeps its players. It is remembered per career, also after
 restarting the game. Switching it off settles the players again with the game's own action. On your own club it wins over Keep
 everyone happy and the match-day morale boost.
@@ -117,9 +118,9 @@ everyone happy and the match-day morale boost.
 ## Stay young (coming in the next version; off unless you turn it on)
 
 Not in the 1.1.0 download yet. When it's on, any first-team player at your club who is older than the age you choose (25 to
-start, 18 to 40) is set back to that age through the game's own editor. This happens on match days, at the same moments as the
-match-day boost, and once straight away when you switch it on. Younger players are left alone. The game adds a year to every
-player when a new season starts, so on your first match day after that, the mod sets them back again. Players kept young are
+start, 18 to 40) is set back to that age through the game's own editor. This happens once straight away when you switch it on, each
+time the calendar stops moving (after Continue, on any day, and right after the season change), and on match days. Younger players are left alone. The game adds a year to every
+player when a new season starts, so the mod sets them back right after the season change. Players kept young are
 very unlikely to retire, and they don't lose ratings to old age. The game's log gets one `[wlf-mod] stay young` line naming who was
 changed.
 
@@ -127,8 +128,8 @@ changed.
 
 Not in the 1.1.0 download yet. When it's on, no player at your club stays unsettled, in a dispute or on a transfer request. The
 game holds such a player's morale at 49 or 59, and a player who wants to leave won't talk about a new contract. The mod ends it
-with the game's own **Settle** editor action, on match days before the morale step (so morale can reach 100) and once straight
-away when you switch it on. After that he will talk about a new contract again. If you put a player on the transfer list
+with the game's own **Settle** editor action, followed by the morale step so morale reaches 100: each time the calendar stops
+moving (after Continue, on any day, and right after the season change), on match days, and once straight away when you switch it on. After that he will talk about a new contract again. If you put a player on the transfer list
 yourself, he stays listed. The game's log gets one `[wlf-mod] keep everyone happy` line naming who was settled.
 
 ## Scorebook (coming in the next version; on unless you turn it off)
