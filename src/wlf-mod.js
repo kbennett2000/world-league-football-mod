@@ -766,9 +766,10 @@ export function installMatchExtras(target, config = BUILT_IN_CONFIG, storage = n
     if (stuck) { say(`${fixture?.id}:${how}:stick`, `[wlf-mod] stick to my tactic [${how}] ${fixture.id}: his own tactic changes only`); return stuck; }
     return r?.input ?? undefined;
   };
-  target.__wlfModInstant = (store, input) => {
-    const plan = instantPlan(store, input, loadSettings(storage, config));
-    if (plan) plan.done = (result, ms) => { try { console.info(`[wlf-mod] instant result: ${result?.score?.[0]}-${result?.score?.[1]} in ${ms} ms${plan.mine === null ? '' : ` (shots: his side x${plan.mine}, the other x${plan.theirs})`}${plan.input[plan.side].wlfStick ? ', his tactic kept' : ''}`); } catch { /* no console */ } };
+  target.__wlfModInstant = (store, input, probe) => {
+    const t0 = Date.now(), plan = instantPlan(store, input, loadSettings(storage, config), probe, config), took = Date.now() - t0;
+    const aim = p => (p.target === null ? '' : `, aimed at ${p.target} for his side (game's own ${p.base}, expected ${p.expected}, dial ${p.dial}, ${p.tried} seed${p.tried === 1 ? '' : 's'} tried, measured in ${took} ms)`);
+    if (plan) plan.done = (result, ms) => { try { console.info(`[wlf-mod] instant result: ${result?.score?.[0]}-${result?.score?.[1]} in ${ms} ms${plan.mine === null ? '' : ` (shots: his side x${plan.mine}, the other x${plan.theirs}${aim(plan)})`}${plan.input[plan.side].wlfStick ? ', his tactic kept' : ''}`); } catch { /* no console */ } };
     return plan ?? undefined;
   };
 }
@@ -790,17 +791,82 @@ export function stickTactic(store, fixture, input, settings) {
 }
 
 // Instant results (FINDINGS 15): the Instant result button, holiday and a touchline ban play his match without the screen, which the
-// game does with its quick engine. With a match day extra on, each side's shot rate gets its own strength (wlfShots): his side's from
-// Run up the score, the other side's from Weaken and Curse. Since the December 2026 update the quick engine no longer narrows the gap
-// between the teams, so the curse's players (rating 1) make it run away to 150 goals or more whatever the shot rates: the quick
-// engine always plays the other side's own players, and the curse halves their shots instead. Team spirit weighs as heavily there: a
-// squad the pre-match bless has raised already wins by about 30 with every extra off, so with the bless on the quick engine also
-// plays both sides' own team spirit and only the shot rates change (INSTANT_SHOTS.blessed); with the bless off the spirit stays as
-// Run up the score and Weaken set it (INSTANT_SHOTS.runUp). On a made-up career, all three on high: about 38-0 blessed, 33-0 not.
-// With every extra off the game's quick engine plays as it is (with his side on "stick to plan" when Stick to my tactic is on).
-export const INSTANT_SHOTS = { runUp: { off: 1, low: 2, medium: 3, high: 4 }, blessed: { off: 1, low: 1.1, medium: 1.25, high: 1.5 }, weaken: { off: 1, low: 0.6, medium: 0.3, high: 0.1 }, curse: 0.5 };
-/** How to play a match of his without the screen: {input, mine, theirs}, or null for the game's own quick engine as it is. */
-export function instantPlan(store, input, settings) {
+// game does with its quick engine. Since the December 2026 update that engine follows the two teams closely, so fixed strengths
+// gave 7-0 against a strong club and 56-0 against a weak one. Instead, each match is measured first: the patched game hands over a
+// probe that runs its quick engine on a setup (a few milliseconds each), and the mod finds, on one dial, the strengths at which his
+// side is expected to score the target for the extras that are on. The dial goes through, in order: his shot rate from x0.1 up to
+// x1 (the game's own everything else), both teams' spirit (his up to x4, theirs down to x0.4), his shot rate from x1 up to x6, then
+// the curse's stats blended into the other side's players. The real match then plays at that point with its own seed, so the score
+// varies naturally around the target. One draw of the quick engine spreads widely (25 to 52 at the same point), so the mod then
+// settles the score: it tries up to INSTANT.tries seeds at that point (the match's own first) and plays the first one whose score
+// is a win inside the band, the target +-15% (30 to 40 with everything on high), or the closest of them if none is. The other
+// side's shots are cut by Weaken and Curse as before, so they score close to nothing.
+// Targets: every extra on high aims at INSTANT.target goals; fewer or lower extras aim between the game's own expectation and that,
+// by the square root of their share of the points (Run up and Weaken 1/2/3 for low/medium/high, the curse 3), so the first steps
+// show clearly: low on both goes about half way, medium two thirds, the curse alone 58%. Where the game's own expectation is
+// already at or above a target below high, his side plays as it would (only the other side's shots are cut). With every extra off
+// the game's quick engine plays as it is (with his side on "stick to plan" when Stick to my tactic is on).
+export const INSTANT = {
+  target: 35, points: { off: 0, low: 1, medium: 2, high: 3 }, cursePoints: 3,
+  theirShots: { off: 1, low: 0.6, medium: 0.3, high: 0.1 }, curseShots: 0.5,
+  seeds: 6, steps: 7, dial: [0, 4], band: 0.15, tries: 12,
+};
+const MAX_POINTS = INSTANT.points.high * 2 + INSTANT.cursePoints;
+/** A copy of one player's match entry part way to the curse's stats (t from 0, his own, to 1, the curse's). */
+export function blendedEntry(p, t, config = BUILT_IN_CONFIG) {
+  if (t <= 0) return p;
+  const c = cursedEntry(p, config);
+  if (t >= 1) return c;
+  const mix = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.round(a + (b - a) * t) : b);
+  const out = { ...p, rating: mix(p.rating, c.rating), weakFoot: mix(p.weakFoot, c.weakFoot), form: mix(p.form, c.form) };
+  if (c.abilityProfile && p.abilityProfile) {
+    const k = p.abilityProfile, values = { ...k.values };
+    for (const key of Object.keys(c.abilityProfile.values)) values[key] = mix(k.values[key], c.abilityProfile.values[key]);
+    out.abilityProfile = { ...k, values };
+    if (k.components && c.abilityProfile.components) {
+      out.abilityProfile.components = { ...k.components };
+      for (const key of Object.keys(c.abilityProfile.components)) out.abilityProfile.components[key] = mix(k.components[key], c.abilityProfile.components[key]);
+    }
+  }
+  return out;
+}
+/** The setup at point k of the dial (see above), from the game's own setup `own`. */
+export function dialSetup(own, mine, k, theirShots, config = BUILT_IN_CONFIG) {
+  const theirs = mine === 'home' ? 'away' : 'home', clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const shots = k < 1 ? 0.1 + 0.9 * clamp(k, 0, 1) : k < 2 ? 1 : Math.pow(6, clamp(k - 2, 0, 1));
+  const lift = clamp(k - 1, 0, 1), t = clamp(k - 3, 0, 1);
+  const spirit = side => (typeof side.spirit === 'number' && Number.isFinite(side.spirit) && side.spirit > 0 ? side.spirit : 1);
+  const out = { ...own, [mine]: { ...own[mine], wlfShots: +shots.toFixed(3) }, [theirs]: { ...own[theirs], wlfShots: theirShots } };
+  if (lift > 0) { out[mine].spirit = spirit(own[mine]) * Math.pow(4, lift); out[theirs].spirit = spirit(own[theirs]) * Math.pow(0.4, lift); }
+  if (t > 0) { out[theirs].starters = (own[theirs].starters ?? []).map(p => blendedEntry(p, t, config)); out[theirs].bench = (own[theirs].bench ?? []).map(p => blendedEntry(p, t, config)); }
+  return out;
+}
+/** His side's expected goals for a setup: the mean over INSTANT.seeds runs of the quick engine (seeds taken from the match's). */
+export function expectedGoals(probe, inp, mine) {
+  const at = mine === 'home' ? 0 : 1, base = (Number(inp.seed) >>> 0) || 1;
+  let sum = 0;
+  for (let j = 0; j < INSTANT.seeds; j++) sum += Number(probe({ ...inp, seed: (base + 7919 * (j + 1)) >>> 0 })?.score?.[at]) || 0;
+  return sum / INSTANT.seeds;
+}
+/** The band an aimed score is settled into: the target +-INSTANT.band, rounded (30 to 40 for the full target of 35). */
+export const instantBand = target => [Math.round(target * (1 - INSTANT.band)), Math.round(target * (1 + INSTANT.band))];
+/** The setup with the first seed (the match's own, then others) whose score is a win for his side inside the band, or the one
+ *  closest to the target if none of INSTANT.tries is; `tried` is how many seeds it ran. */
+export function settleSeed(probe, inp, mine, target) {
+  const at = mine === 'home' ? 0 : 1, [lo, hi] = instantBand(target), base = (Number(inp.seed) >>> 0) || 1;
+  let best = null, bestMiss = Infinity, j = 0;
+  for (; j < INSTANT.tries; j++) {
+    const cand = j === 0 ? inp : { ...inp, seed: (base + 104729 * j) >>> 0 };
+    const score = probe(cand)?.score, g = Number(score?.[at]) || 0, o = Number(score?.[1 - at]) || 0;
+    if (g >= lo && g <= hi && g > o) return { input: cand, tried: j + 1 };
+    const miss = Math.abs(g - target) + (g > o ? 0 : 1000);
+    if (miss < bestMiss) { best = cand; bestMiss = miss; }
+  }
+  return { input: best ?? inp, tried: j };
+}
+/** How to play a match of his without the screen: {input, mine, theirs, target, expected}, or null for the game's own quick engine.
+ *  `probe(setup)` runs the game's quick engine on a setup (given by the patched game); without it the dial stays at the spirit step. */
+export function instantPlan(store, input, settings, probe = null, config = BUILT_IN_CONFIG) {
   const mine = sideOf(store, input);
   if (!mine || store?.sharedClock) return null;
   const runUp = LEVELS.includes(settings?.runUpTheScore) ? settings.runUpTheScore : 'off';
@@ -809,19 +875,46 @@ export function instantPlan(store, input, settings) {
   const extras = runUp !== 'off' || weaken !== 'off' || curse;
   if (!extras && !stick) return null;
   const theirs = mine === 'home' ? 'away' : 'home';
-  const blessed = settings?.preMatchBless !== false;
-  const shots = [(blessed ? INSTANT_SHOTS.blessed : INSTANT_SHOTS.runUp)[runUp], INSTANT_SHOTS.weaken[weaken] * (curse ? INSTANT_SHOTS.curse : 1)];
-  const out = { ...input, [mine]: { ...input[mine] }, [theirs]: { ...input[theirs] } };
+  // The game's own setup: the extras' changes to the live setup (team spirit, the curse's players) are taken back out.
+  const own = { ...input, [mine]: { ...input[mine] }, [theirs]: { ...input[theirs] } };
   for (const k of [mine, theirs]) {
-    const o = out[k].wlfOwn;
+    const o = own[k].wlfOwn;
     if (!o) continue;
-    delete out[k].wlfOwn;
-    if (o.starters !== undefined) { out[k].starters = o.starters; out[k].bench = o.bench; }
-    if (blessed) out[k].spirit = o.spirit;
+    delete own[k].wlfOwn;
+    if (o.starters !== undefined) { own[k].starters = o.starters; own[k].bench = o.bench; }
+    own[k].spirit = o.spirit;
   }
-  if (extras) { out[mine].wlfShots = shots[0]; out[theirs].wlfShots = shots[1]; }
-  if (stick) { out[mine].wlfStick = true; out[mine].quickPlan = 'STICK'; }
-  return { input: out, mine: extras ? shots[0] : null, theirs: extras ? shots[1] : null, side: mine };
+  if (stick) { own[mine].wlfStick = true; own[mine].quickPlan = 'STICK'; }
+  if (!extras) return { input: own, mine: null, theirs: null, side: mine };
+  const theirShots = +(INSTANT.theirShots[weaken] * (curse ? INSTANT.curseShots : 1)).toFixed(3);
+  const points = INSTANT.points[runUp] + INSTANT.points[weaken] + (curse ? INSTANT.cursePoints : 0);
+  let k = 2, target = null, expected = null, base = null, aimed = false;
+  if (typeof probe === 'function') {
+    const at = kk => dialSetup(own, mine, kk, theirShots, config);
+    base = expectedGoals(probe, at(1), mine);
+    const full = points >= MAX_POINTS;
+    target = full ? INSTANT.target : base + (INSTANT.target - base) * Math.sqrt(points / MAX_POINTS);
+    if (!full && target <= base) { k = 1; expected = base; }
+    else {
+      aimed = true;
+      let [lo, hi] = INSTANT.dial, glo = expectedGoals(probe, at(lo), mine), ghi = expectedGoals(probe, at(hi), mine);
+      if (glo >= target) { k = lo; expected = glo; } else if (ghi <= target) { k = hi; expected = ghi; } else {
+        for (let i = 0; i < INSTANT.steps; i++) {
+          const mid = (lo + hi) / 2, g = expectedGoals(probe, at(mid), mine);
+          if (g < target) { lo = mid; glo = g; } else { hi = mid; ghi = g; }
+        }
+        k = Math.abs(glo - target) <= Math.abs(ghi - target) ? lo : hi;
+        expected = k === lo ? glo : ghi;
+      }
+    }
+  }
+  let out = dialSetup(own, mine, k, theirShots, config), tried = 0;
+  if (aimed) {
+    const settled = settleSeed(probe, out, mine, target);
+    out = settled.input; tried = settled.tried;
+  }
+  return { input: out, mine: out[mine].wlfShots, theirs: theirShots, side: mine, dial: +k.toFixed(3), target: target === null ? null : +target.toFixed(1),
+    expected: expected === null ? null : +expected.toFixed(1), base: base === null ? null : +base.toFixed(1), tried };
 }
 
 /** Whether the game has the match day extras hooks (they are left out when the game's match setup has changed). */

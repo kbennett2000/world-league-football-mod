@@ -290,7 +290,7 @@ export function bannedEdit(src, quick) {
 }
 export const STICK_ANCHOR = 'setTactics(a,t,o=!0,n="manager"){';
 export const STICK_CODE = STICK_ANCHOR + 'if(n!=="manager"&&this.input&&this.input[a?"away":"home"]?.wlfStick)return!1;';
-export const quickRunCode = quick => 'static __wlfModQuickRun(i,r){let f=null;try{const x=globalThis.__wlfModInstant;if(typeof x=="function")f=x(this,i)}'
+export const quickRunCode = quick => `static __wlfModQuickRun(i,r){let f=null;try{const x=globalThis.__wlfModInstant;if(typeof x=="function")f=x(this,i,q=>${quick}(q,r))}`
   + 'catch(e){try{console.warn("[wlf-mod] instant result: error "+String(e&&e.stack||e).slice(0,300))}catch{}}'
   + `const w=Date.now(),o=${quick}(f&&f.input||i,r);try{f&&f.done&&f.done(o,Date.now()-w)}catch{}return o}`;
 export const instantTopCode = quick => `function __wlfModInstantRun(i,r){const s=globalThis.__wlfModStore;return s&&typeof s.__wlfModQuickRun=="function"?s.__wlfModQuickRun(i,r):${quick}(i,r)}`;

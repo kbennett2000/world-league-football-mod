@@ -105,31 +105,96 @@ test('the game check: the extras are available only when both hooks are in the g
 
 // Instant results and Stick to my tactic (FINDINGS 15).
 const memory = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
-test('instant results: with an extra on, each side gets its own shot strength; all off, the game\'s own setup', () => {
+// A stand-in for the game's quick engine: his goals grow with his shot rate, the spirit gap and the curse's share in the other
+// side's players, `scale` sets how strong the other club is (100 = very weak, 2 = very strong), and the seed adds +-3.
+const fakeQuick = (scale, mine = 'away') => inp => {
+  const theirs = mine === 'home' ? 'away' : 'home', a = inp[mine], b = inp[theirs];
+  const cursed = 1 - (b.starters ?? []).reduce((t, q) => t + q.rating, 0) / ((b.starters?.length || 1) * 80);
+  const mean = scale * (a.wlfShots ?? 1) * Math.sqrt((a.spirit ?? 1) / (b.spirit ?? 1)) * (1 + 30 * cursed);
+  const g = Math.max(0, Math.round(mean + ((inp.seed >>> 0) % 7) - 3)), o = (b.wlfShots ?? 1) > 0.5 ? 1 : 0;
+  return { score: mine === 'home' ? [g, o] : [o, g] };
+};
+test('instant results: all off, not his match or a shared career is the game\'s own; stick only keeps his tactic', () => {
   const input = { seed: 3, home: side('ai'), away: side('me') };
-  const before = JSON.stringify(input);
-  assert.equal(mod.instantPlan(store(), input, mod.loadSettings(null, CONFIG)), null, 'all off: the quick engine plays as it is');
-  assert.equal(mod.instantPlan(store(), { home: side('x'), away: side('ai') }, ALL), null, 'not his match');
-  assert.equal(mod.instantPlan(store({ sharedClock: true }), input, ALL), null, 'shared career');
-  const p = mod.instantPlan(store(), input, ALL);
-  assert.deepEqual([p.input.away.wlfShots, p.input.home.wlfShots, p.side], [1.5, 0.05, 'away'], 'run up high x1.5 with the bless on; weaken high x0.1, curse halves it');
-  assert.equal(mod.instantPlan(store(), input, { ...ALL, preMatchBless: false }).input.away.wlfShots, 4, 'run up high x4 with the bless off');
-  assert.equal(JSON.stringify(input), before, 'the setup handed in is untouched');
-  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l }).input.away.wlfShots), [1.1, 1.25]);
-  assert.deepEqual(['low', 'medium'].map(l => mod.instantPlan(store(), input, { runUpTheScore: l, weakenOpponent: l, preMatchBless: false }).input.away.wlfShots), [2, 3]);
-  assert.equal(mod.instantPlan(store(), input, { curseOpponent: true }).input.home.wlfShots, 0.5);
-  const st = mod.instantPlan(store(), input, { stickToTactic: true });
+  assert.equal(mod.instantPlan(store(), input, mod.loadSettings(null, CONFIG), fakeQuick(5)), null, 'all off: the quick engine plays as it is');
+  assert.equal(mod.instantPlan(store(), { home: side('x'), away: side('ai') }, ALL, fakeQuick(5)), null, 'not his match');
+  assert.equal(mod.instantPlan(store({ sharedClock: true }), input, ALL, fakeQuick(5)), null, 'shared career');
+  const st = mod.instantPlan(store(), input, { stickToTactic: true }, fakeQuick(5));
   assert.deepEqual([st.input.away.wlfStick, st.input.away.quickPlan, 'wlfShots' in st.input.away, 'wlfStick' in st.input.home], [true, 'STICK', false, false], 'stick only: his side on stick to plan, no strengths');
 });
-test('instant results: the quick engine plays the other side\'s own players, and with the bless on both sides\' own team spirit', () => {
+test('instant results: the other side\'s shots are cut by Weaken and the curse; without a probe the dial stays at the spirit step', () => {
+  const input = { seed: 3, home: { ...side('ai'), spirit: 1.2 }, away: { ...side('me'), spirit: 0.9 } };
+  const before = JSON.stringify(input);
+  const p = mod.instantPlan(store(), input, ALL);
+  assert.deepEqual([p.input.away.wlfShots, p.input.home.wlfShots, p.side, p.dial, p.target], [1, 0.05, 'away', 2, null], 'weaken high x0.1, curse halves it');
+  assert.ok(Math.abs(p.input.away.spirit - 0.9 * 4) < 1e-9 && Math.abs(p.input.home.spirit - 1.2 * 0.4) < 1e-9, 'his spirit x4, theirs x0.4');
+  assert.equal(p.input.home.starters, input.home.starters, 'their own players below the curse step');
+  assert.deepEqual(['low', 'medium', 'high'].map(l => mod.instantPlan(store(), input, { weakenOpponent: l }).theirs), [0.6, 0.3, 0.1]);
+  assert.equal(mod.instantPlan(store(), input, { curseOpponent: true }).theirs, 0.5);
+  assert.equal(JSON.stringify(input), before, 'the setup handed in is untouched');
+});
+test('instant results: the dial runs from his shot rate x0.1, through the spirit, his shot rate up to x6, to the curse\'s players', () => {
+  const own = { seed: 1, home: side('ai', 1), away: side('me', 1) };
+  const at = k => mod.dialSetup(own, 'away', k, 0.1, CONFIG);
+  assert.deepEqual([0, 0.5, 1, 1.5, 2, 2.5, 3, 4].map(k => at(k).away.wlfShots), [0.1, 0.55, 1, 1, 1, 2.449, 6, 6]);
+  assert.deepEqual([at(1).away.spirit, at(2).away.spirit, at(2).home.spirit], [1, 4, 0.4]);
+  assert.equal(at(3).home.starters, own.home.starters);
+  assert.equal(at(4).home.starters[0].rating, mod.cursedEntry(own.home.starters[0], CONFIG).rating);
+  const half = at(3.5).home.starters[0];
+  assert.ok(half.rating < 80 && half.rating > mod.cursedEntry(own.home.starters[0], CONFIG).rating, 'part way to the curse\'s stats');
+  assert.equal(mod.blendedEntry(own.home.starters[0], 0, CONFIG), own.home.starters[0]);
+  assert.deepEqual(mod.blendedEntry(own.home.starters[0], 1, CONFIG), mod.cursedEntry(own.home.starters[0], CONFIG));
+  assert.deepEqual(at(0).home.wlfShots, 0.1, 'the other side\'s shots stay cut all along');
+});
+test('instant results: with everything on high, a win of 30 to 40 against a very weak, an average or a very strong club, home or away', () => {
+  for (const mine of ['home', 'away']) for (const scale of [100, 20, 5, 0.5]) for (const seed of [1, 2, 3, 77]) {
+    const theirs = mine === 'home' ? 'away' : 'home', input = { seed, [mine]: side('me'), [theirs]: side('ai') };
+    for (const bless of [true, false]) {
+      const probe = fakeQuick(scale, mine), p = mod.instantPlan(store(), input, { ...ALL, preMatchBless: bless }, probe);
+      const r = probe(p.input).score, g = r[mine === 'home' ? 0 : 1], o = r[mine === 'home' ? 1 : 0];
+      assert.ok(g >= 30 && g <= 40 && o < g, `${mine} v scale ${scale} seed ${seed}: ${g}-${o} (dial ${p.dial}, expected ${p.expected})`);
+      assert.equal(p.target, 35);
+      if (scale === 100) assert.ok(p.dial < 1, 'a very weak club: his shot rate is cut below the game\'s own');
+      if (scale === 0.5) assert.ok(p.dial > 3, 'a very strong club: the curse\'s players come in');
+    }
+  }
+});
+test('instant results: each step from off to low to medium to high aims higher, and the curse alone does something', () => {
+  const input = { seed: 5, home: side('ai'), away: side('me') }, probe = fakeQuick(2);
+  const plan = s => mod.instantPlan(store(), input, s, probe);
+  const base = plan({ runUpTheScore: 'low' }).base;
+  const aims = ['low', 'medium', 'high'].map(l => plan({ runUpTheScore: l, weakenOpponent: l, curseOpponent: l === 'high' }).target);
+  assert.ok(base < aims[0] && aims[0] < aims[1] && aims[1] < aims[2] && aims[2] === 35, `${base} < ${aims.join(' < ')}`);
+  assert.ok(aims[0] - base > 10 && aims[1] - aims[0] > 3, 'clear steps');
+  const curse = plan({ curseOpponent: true });
+  assert.ok(curse.target > base + 10 && curse.dial > 1, `the curse alone aims at ${curse.target} from ${base}`);
+  const g = probe(curse.input).score[1];
+  assert.ok(g >= Math.round(curse.target * 0.85) && g <= Math.round(curse.target * 1.15), `scored ${g}`);
+  // Where the game's own expectation is already above a target below high, his side plays as it would; only their shots are cut.
+  const easy = mod.instantPlan(store(), input, { runUpTheScore: 'low' }, fakeQuick(60));
+  assert.deepEqual([easy.dial, easy.tried, easy.input.away.wlfShots, easy.input.away.spirit, easy.input.seed], [1, 0, 1, input.away.spirit, 5]);
+});
+test('instant results: the settle step plays the first seed inside the band, or the closest win', () => {
+  const inp = { seed: 10, home: side('ai'), away: side('me') };
+  assert.deepEqual(mod.instantBand(35), [30, 40]);
+  const byseed = m => i => ({ score: [0, m[i.seed] ?? 0] });
+  assert.equal(mod.settleSeed(byseed({ 10: 33 }), inp, 'away', 35).input, inp, 'the match\'s own seed when it lands in the band');
+  const s2 = mod.settleSeed(byseed({ 10: 50, [10 + 104729]: 45, [10 + 2 * 104729]: 31 }), inp, 'away', 35);
+  assert.deepEqual([s2.input.seed, s2.tried], [10 + 2 * 104729, 3]);
+  const s3 = mod.settleSeed(byseed({ 10: 60, [10 + 104729]: 44 }), inp, 'away', 35);
+  assert.deepEqual([s3.input.seed, s3.tried], [10 + 104729, mod.INSTANT.tries], 'none in the band: the closest');
+  const lose = mod.settleSeed(i => ({ score: [i.seed === 10 ? 40 : 0, i.seed === 10 ? 35 : 20] }), inp, 'away', 35);
+  assert.notEqual(lose.input.seed, 10, 'never a defeat when a win is there');
+});
+test('instant results: the game\'s own players and team spirit come back from wlfOwn, and the game never sees wlfOwn', () => {
   const input = { seed: 3, home: { ...side('ai'), spirit: 1.2 }, away: { ...side('me'), spirit: 0.9 } }, fx = { id: 'f', homeTeamId: 'ai', awayTeamId: 'me' };
   const before = JSON.stringify(input);
   const live = mod.matchExtras(store(), fx, input, ALL, CONFIG).input;
   assert.ok(live.home.starters[0].rating === 1 && live.away.spirit > 0.9 && live.home.spirit < 1.2, 'the watched match plays the extras');
-  const blessed = mod.instantPlan(store(), live, ALL).input, plain = mod.instantPlan(store(), live, { ...ALL, preMatchBless: false }).input;
-  assert.deepEqual([blessed.home.starters, blessed.home.bench, blessed.home.spirit, blessed.away.spirit], [input.home.starters, input.home.bench, 1.2, 0.9]);
-  assert.deepEqual([plain.home.starters, plain.away.spirit, plain.home.spirit], [input.home.starters, live.away.spirit, live.home.spirit]);
-  assert.ok(!('wlfOwn' in blessed.home) && !('wlfOwn' in blessed.away) && !('wlfOwn' in plain.home), 'the game never sees wlfOwn in an instant result');
+  let seen = null;
+  const p = mod.instantPlan(store(), live, { runUpTheScore: 'low' }, inp => { seen ??= inp; return { score: [0, 50] }; });
+  assert.deepEqual([seen.home.starters, seen.home.bench, seen.home.spirit, seen.away.spirit], [input.home.starters, input.home.bench, 1.2, 0.9], 'measured from the game\'s own setup');
+  assert.ok(!('wlfOwn' in p.input.home) && !('wlfOwn' in p.input.away) && !('wlfOwn' in seen.home), 'the game never sees wlfOwn in an instant result');
   assert.equal(JSON.stringify(input), before);
 });
 test('stick to my tactic: only his side is marked, only when the switch is on; installed hook marks the live setup', () => {
@@ -148,9 +213,12 @@ test('stick to my tactic: only his side is marked, only when the switch is on; i
     assert.equal(live.home.wlfStick, true); assert.ok(live.home.spirit > input.home.spirit, 'extras and stick together');
     const plan = t.__wlfModInstant(store(), input);
     plan.done({ score: [31, 0] }, 4);
+    const aimed = t.__wlfModInstant(store(), { ...input, seed: 3 }, fakeQuick(20, 'home'));
+    aimed.done({ score: [36, 0] }, 5);
   } finally { console.info = info; }
   assert.ok(lines.some(l => l === '[wlf-mod] stick to my tactic [live] f: his own tactic changes only'));
-  assert.ok(lines.some(l => l === '[wlf-mod] instant result: 31-0 in 4 ms (shots: his side x1.5, the other x1), his tactic kept'), lines.join(' | '));
+  assert.ok(lines.some(l => l === '[wlf-mod] instant result: 31-0 in 4 ms (shots: his side x1, the other x1), his tactic kept'), lines.join(' | '));
+  assert.ok(lines.some(l => /^\[wlf-mod\] instant result: 36-0 in 5 ms \(shots: his side x[\d.]+, the other x1, aimed at [\d.]+ for his side \(game's own [\d.]+, expected [\d.]+, dial [\d.]+, \d+ seeds? tried, measured in \d+ ms\)\), his tactic kept$/.test(l)), lines.join(' | '));
   assert.equal(mod.loadSettings(null, CONFIG).stickToTactic, false);
   assert.equal(mod.saveSetting(storage, 'stickToTactic', 'yes', CONFIG).ok, false);
 });

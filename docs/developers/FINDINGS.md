@@ -825,11 +825,25 @@ shape. The quick engine (`h4`) lost its slowing when three up and its squeeze of
 (`shotsEdit`, by shape). Without the squeeze the quick engine follows the teams much more: on a made-up career a squad raised by
 the pre-match bless won about 27–0 with every extra off (1.5–0.9 without the bless); with the extras as the watched match gets
 them (curse, spirit ×4 and ×0.4) it ran away to 150–250 goals whatever the shot rates, the curse's players alone doing most of it.
-The full engine with all three on high still gave 39–0, so the watched match keeps the extras as they are. For the quick engine
-the mod now always plays the other side's own players (`wlfOwn`, kept on the changed copy; the curse halves their shots
-instead), and with the pre-match bless on both sides' own team spirit too, his shots ×1.1/×1.25/×1.5; with the bless off the
-spirit stays as the extras set it and his shots are ×2/×3/×4. Five instant results with all three on high: 30, 27, 35, 31 and
-56–0 blessed; 45, 42, 39, 24 and 45–0 without the bless; 3–8 ms each.
+The full engine with all three on high still gave 39–0, so the watched match keeps the extras as they are. Fixed strengths for
+the quick engine (the other side's own players, his shots ×1.5) then gave 7–0 against one of the strongest clubs and 56–0
+against a weak one, so instant results now aim at a score per match. The patched `__wlfModQuickRun` hands the panel a probe
+(`q=>quick(q,resume)`, 3–8 ms a run; the quick engine gives the same result for the same setup and seed). `instantPlan` takes the
+game's own setup (both sides' players and spirit back from `wlfOwn`) and measures his expected goals as the mean of 6 seeded runs
+at points of one dial (`dialSetup`): his shot rate ×0.1 up to ×1, both spirits (his up to ×4, theirs down to ×0.4), his shot rate
+up to ×6, then the curse's stats blended into the other side's players (`blendedEntry`). It bisects the dial (7 steps) for the
+target: 35 goals with all three on high; otherwise the game's own expectation plus √(points/9) of the way to 35 (Run up and
+Weaken 1/2/3 points for low/medium/high, the curse 3), or the game's own play where that is already higher. Weaken cuts the
+other side's shots ×0.6/×0.3/×0.1 and the curse halves them, at every point. One draw at the chosen point still spreads widely
+(25 to 52 at the same point), so `settleSeed` tries up to 12 seeds there, the match's own first, and plays the first win inside
+the target ±15% (30 to 40 with everything on high), or the closest. About 0.25 s in all. On a made-up career (1.4.0-6, header
+`00cf9710a094`), everything on high, league and World League fixtures alternating home and away: 40, 36, 30, 32, 37–0 against
+five of the weakest clubs (rated 25; the game's own expectation 91–109), 31, 34, 33, 32, 37–0 against five average ones (45;
+39–64) and 34, 35, 30, 34, 39–0 against five of the strongest (82–87; 4–11), blessed; 30–40 every time without the bless too.
+Against five clubs of his own league, blessed: the game's own 20.4 on average, low 31.8, medium 33.2, the curse alone 28.8;
+without the bless 2.4, 16.4, 25.2 and 20.6. Blessed, the game's own score is already 20 to 25 there, so the steps up to 35 are
+small; against a weak or average club the game's own blessed score is above 35, and then low and medium play it as it is
+(their shots cut) while high brings it down to the band.
 
 **The assistant's tactic changes.** With `aiCoach` set (quick sim, instant result, holiday), the engine's assistant adjusts his
 side every few minutes from the match plan (`aIe`): with **Go with flow**, the default, a lead of three turns the mentality to

@@ -84,11 +84,12 @@ used. If a game update moves the code these need, they switch off on their own a
 ## Instant results with the extras (coming in the next version)
 
 Not in the 1.1.0 download yet. The game's **Instant result** button, holiday and a touchline ban play your match with the game's
-quick engine, which hardly notices the match day extras and slows a team down once it is three goals up. With any match day
-extra on, the mod gives that quick engine its own strengths for your match, so an instant result comes out like a quick-simmed
-one: with all three on high, a win every time and around 30 to 40 goals (more against a weak cup side). It still takes a
-split second. With the extras off,
-instant results are exactly the game's own.
+quick engine, which follows the two teams closely and hardly notices the match day extras. With any match day extra on, the
+mod first measures your match with that quick engine and then sets the strengths so the score lands where the extras aim:
+with all three on high, a win every time and 30 to 40 goals, against a weak club or one of the strongest, home or away, in
+the league or the World League, with the other side close to nothing. Lower settings aim lower, each step adding goals, and
+the curse alone adds some too. It takes about a quarter of a second. Sim the next matches plays its matches the same way.
+With the extras off, instant results are exactly the game's own.
 
 ## Stick to my tactic all match (coming in the next version; off unless you turn it on)
 
