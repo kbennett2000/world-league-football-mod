@@ -255,7 +255,9 @@ export const MATCH_ORIGINALS = ['__wlfModOrigRunEngine', '__wlfModOrigLiveMatchS
 // wlfStick they are refused. Optional, like the extras, and only with them: when an anchor is missing all of it is left out.
 const ID = '[A-Za-z_$][\\w$]*';
 export const NO_SCREEN_ANCHOR = 'static playMatchWithoutScreen(){';
-export const HOLIDAY_RE = new RegExp(`this\\.completeLiveMatch\\(c\\.fixture\\.id,(${ID})\\(u,c\\.resume\\),!1\\)`, 'g');
+// The holiday's quick match, by its shape: the setup's name and the input's change with the bundle (c and u until December 2026,
+// l and u since the January 2027 update). Groups: the setup, the quick engine, the input.
+export const HOLIDAY_RE = new RegExp(`this\\.completeLiveMatch\\((${ID})\\.fixture\\.id,(${ID})\\((${ID}),\\1\\.resume\\),!1\\)`, 'g');
 const esc = n => n.replace(/\$/g, '\\$');
 // The quick engine's shot rate for one side. Before the December 2026 update it slowed a side that led by three or more, and
 // wlfShots took the place of that slowing (SHOTS_ANCHOR); since then there is no slowing and wlfShots multiplies the rate
@@ -299,7 +301,7 @@ export const instantTopCode = quick => `function __wlfModInstantRun(i,r){const s
 export function instantInsert(src) {
   const hol = [...src.matchAll(HOLIDAY_RE)];
   if (hol.length !== 1) return { problem: `instant results left out: expected exactly 1 holiday match, found ${hol.length}` };
-  const quick = hol[0][1], exportAt = src.lastIndexOf('export{');
+  const [, setup, quick, input] = hol[0], exportAt = src.lastIndexOf('export{');
   const exp = exportAt < 0 ? [] : [...src.slice(exportAt).matchAll(new RegExp(`[{,]${esc(quick)} as (${ID})(?=[,}])`, 'g'))];
   const n = [NO_SCREEN_ANCHOR, STICK_ANCHOR, 'export{'].map(a => [a, countOf(src, a)]).filter(([, k]) => k !== 1);
   if (n.length) return { problem: `instant results left out: ${n.map(([a, k]) => `expected exactly 1 of ${JSON.stringify(a)}, found ${k}`).join('; ')}` };
@@ -310,7 +312,7 @@ export function instantInsert(src) {
     quick, alias: exp[0][1],
     edits: [
       [NO_SCREEN_ANCHOR, quickRunCode(quick) + NO_SCREEN_ANCHOR],
-      [hol[0][0], 'this.completeLiveMatch(c.fixture.id,this.__wlfModQuickRun(u,c.resume),!1)'],
+      [hol[0][0], `this.completeLiveMatch(${setup}.fixture.id,this.__wlfModQuickRun(${input},${setup}.resume),!1)`],
       banned,
       shots,
       [STICK_ANCHOR, STICK_CODE],

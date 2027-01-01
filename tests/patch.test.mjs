@@ -661,6 +661,16 @@ test('instant results: one store method plays all three no-screen paths, the exp
     assert.ok(o.includes(P.ENGINE_CODE) && o.includes(P.SETUP_CODE), 'the extras still go in');
   }
 });
+test('instant results: the holiday\'s quick match is found by its shape, whatever the bundle names its setup and input (January 2027 build)', () => {
+  const src = withInstant(STUB_X).replace('static holidayStep(c,u){this.completeLiveMatch(c.fixture.id,gq(u,c.resume),!1)}',
+    'static holidayStep(){const l=this.liveMatchSetup("simulate");if(l){const d=l.userSide===0?"home":"away",u={...l.input};this.completeLiveMatch(l.fixture.id,gq(u,l.resume),!1)}}');
+  assert.deepEqual([P.instantInsert(src).problem, P.instantInsert(src).quick], [undefined, 'gq']);
+  const out = P.patchMain(src);
+  assert.ok(out.includes('this.completeLiveMatch(l.fixture.id,this.__wlfModQuickRun(u,l.resume),!1)') && !out.includes('gq(u,l.resume)'));
+  for (const broken of [src.replace('gq(u,l.resume)', 'gq(u,c.resume)'), src.replace('completeLiveMatch(l.fixture.id,gq(u,l.resume),!1)', 'completeLiveMatch(l.fixture.id,gq(u,l.resume),!0)'),
+    src.replace('static bannedMatchPlayed', 'static holidayStep2(){this.completeLiveMatch(m.fixture.id,gq(v,m.resume),!1)}static bannedMatchPlayed')])
+    assert.match(P.instantInsert(broken).problem, /^instant results left out: expected exactly 1 holiday match, found [02]$/);
+});
 // The December 2026 build (1.4.0-6, header fbf9770509a5): the match setup takes a="watch", the quick engine's shot rate has no
 // slowing when far ahead (wlfShots multiplies it), and the names around them are new.
 const SETUP_NEW = 'static liveMatchSetup(a="watch"){if(!this.state||a!=="simulate"&&this.banned)return null;return{fixture:this.nextUserMatch(),input:this.setupInput,seed:7,how:a}}';
